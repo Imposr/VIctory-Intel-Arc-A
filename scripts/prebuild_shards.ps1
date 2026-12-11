@@ -78,8 +78,8 @@ for ($i = 0; $i -lt $Shards; $i++) {
     $states += Launch-Shard -idx $i -attempt 1
 }
 
-Write-Host ("[Arc A580 SHARDS] Launched {0} isolated victory.exe workers (jobs/shard={1}, early_only={2}, max_retries={3})" -f $Shards, $JobsPerShard, $EarlyOnly, $MaxAttempts)
-Write-Host ("[Arc A580 SHARDS] Per-shard logs: {0}_s0..s{1}.out.log / .err.log" -f $LogBase, ($Shards - 1))
+Write-Host ("[Arc SHARDS] Launched {0} isolated victory.exe workers (jobs/shard={1}, early_only={2}, max_retries={3})" -f $Shards, $JobsPerShard, $EarlyOnly, $MaxAttempts)
+Write-Host ("[Arc SHARDS] Per-shard logs: {0}_s0..s{1}.out.log / .err.log" -f $LogBase, ($Shards - 1))
 
 $overallCode = 0
 $lastReport = [DateTime]::MinValue
@@ -96,7 +96,7 @@ try {
                 $code = $s.Proc.ExitCode
                 if ($code -eq 3 -and $s.Attempt -lt $MaxAttempts) {
                     $nextAttempt = $s.Attempt + 1
-                    Write-Host ("[Arc A580 SHARDS] Shard {0}/{1} hit IGC watchdog (exit 3) -> recorded in warm-bad.txt; restarting attempt {2}/{3}..." -f $s.Index, $Shards, $nextAttempt, $MaxAttempts)
+                    Write-Host ("[Arc SHARDS] Shard {0}/{1} hit IGC watchdog (exit 3) -> recorded in warm-bad.txt; restarting attempt {2}/{3}..." -f $s.Index, $Shards, $nextAttempt, $MaxAttempts)
                     $newState = Launch-Shard -idx $s.Index -attempt $nextAttempt
                     $s.Attempt = $newState.Attempt
                     $s.Proc    = $newState.Proc
@@ -109,7 +109,7 @@ try {
                     $s.Code = $code
                     $summary = Read-LastProgress $s.ErrLog $s.OutLog
                     if ($summary) { $s.LastMsg = $summary }
-                    Write-Host ("[Arc A580 SHARDS] Shard {0}/{1} FINISHED (exit={2}): {3}" -f $s.Index, $Shards, $code, $s.LastMsg)
+                    Write-Host ("[Arc SHARDS] Shard {0}/{1} FINISHED (exit={2}): {3}" -f $s.Index, $Shards, $code, $s.LastMsg)
                     if ($code -ne 0 -and $overallCode -eq 0) {
                         $overallCode = $code
                     }
@@ -151,7 +151,7 @@ try {
 $totalSecs = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
 Write-Host ""
 Write-Host ("============================================================================")
-Write-Host ("[Arc A580 SHARDS] All {0} shards completed in {1}s (exit={2})" -f $Shards, $totalSecs, $overallCode)
+Write-Host ("[Arc SHARDS] All {0} shards completed in {1}s (exit={2})" -f $Shards, $totalSecs, $overallCode)
 foreach ($s in $states) {
     Write-Host ("  s{0}: exit={1}, attempts={2}, log={3}" -f $s.Index, $s.Code, $s.Attempt, $s.OutLog)
 }

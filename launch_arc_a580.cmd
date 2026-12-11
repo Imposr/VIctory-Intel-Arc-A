@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 :: ============================================================================
-:: VIctory / KLBF Lab - Intel Arc A580 8 GB (MysteryGame default launcher)
+:: VIctory / KLBF Lab - Intel Arc A-series: A580 8 GB, A770 16 GB (MysteryGame default launcher)
 :: ============================================================================
 ::   Usage:
 ::     launch_arc_a580.cmd
@@ -97,7 +97,39 @@ if not defined VICTORY_XELL                  set "VICTORY_XELL=1"
 if not defined VICTORY_XESS_FG               set "VICTORY_XESS_FG=0"
 if not defined VICTORY_GPU_PROF              set "VICTORY_GPU_PROF=auto"
 
-:: --- Phases 1-3 + PR 2: Intel Arc A580 8 GB Base Profile & Dynamic VRAM ---
+:: --- Card & VRAM class: 8 GB (Arc A580) vs larger cards (Arc A770 16 GB) ---
+:: scripts\detect_arc_vram.ps1 reads the Intel adapter's dedicated VRAM. Cards up to
+:: 8.5 GiB (8704 MiB, the same line victory.exe draws) get the 8 GB texture profile
+:: below; larger cards leave those settings to victory.exe's own large-card defaults.
+:: Override with VICTORY_VRAM_CLASS=8gb or VICTORY_VRAM_CLASS=large. If the VRAM
+:: cannot be read, the 8 GB profile is kept (the behaviour before detection).
+set "VICTORY_CARD_NAME=Intel Arc (VRAM not detected)"
+set "VICTORY_CARD_VRAM_MB=0"
+for /f "usebackq tokens=1,2,* delims=;" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\detect_arc_vram.ps1" 2^>nul`) do (
+    if "%%A"=="VRAM" (
+        set "VICTORY_CARD_VRAM_MB=%%B"
+        set "VICTORY_CARD_NAME=%%C"
+    )
+)
+if not defined VICTORY_VRAM_CLASS (
+    if %VICTORY_CARD_VRAM_MB% GTR 8704 (set "VICTORY_VRAM_CLASS=large") else (set "VICTORY_VRAM_CLASS=8gb")
+)
+if /i not "%VICTORY_VRAM_CLASS%"=="large" set "VICTORY_VRAM_CLASS=8gb"
+
+:: --- 8 GB texture profile (Arc A580 8 GB): only on the 8gb VRAM class ---
+:: On larger cards victory.exe's defaults (residency::is_8gb_class() false) are no
+:: top-mip drop, no texture budget cap, no forced extra mip drop and no stencil
+:: demotion, so a 16 GB A770 keeps full-resolution textures and its VRAM headroom.
+if /i "%VICTORY_VRAM_CLASS%"=="8gb" (
+    if not defined VICTORY_TEXTURE_DROP_MIPS     set "VICTORY_TEXTURE_DROP_MIPS=2"
+    if not defined VICTORY_TEXTURE_MAX_DIM       set "VICTORY_TEXTURE_MAX_DIM=1024"
+    if not defined VICTORY_DEPTH_DROP_STENCIL    set "VICTORY_DEPTH_DROP_STENCIL=auto"
+    if not defined VICTORY_TEXTURE_BUDGET_MB     set "VICTORY_TEXTURE_BUDGET_MB=3200"
+    if not defined VICTORY_TEXTURE_MIP_DROP      set "VICTORY_TEXTURE_MIP_DROP=1"
+    if not defined VICTORY_TEXTURE_FORCE_MIP_DROP set "VICTORY_TEXTURE_FORCE_MIP_DROP=1"
+)
+
+:: --- Phases 1-3 + PR 2: Intel Arc Base Profile & Dynamic VRAM ---
 if not defined VICTORY_VIEW_LIMIT            set "VICTORY_VIEW_LIMIT=1000000"
 if not defined VICTORY_EMPTY_CONSTANTS       set "VICTORY_EMPTY_CONSTANTS=null"
 if not defined VICTORY_WAVE_SIZE_MODE        set "VICTORY_WAVE_SIZE_MODE=auto"
@@ -110,12 +142,9 @@ if not defined VICTORY_STRIDE_CBV            set "VICTORY_STRIDE_CBV=1"
 if not defined VICTORY_SHADER_OPT            set "VICTORY_SHADER_OPT=63"
 if not defined VICTORY_INDIRECT_COMPACT      set "VICTORY_INDIRECT_COMPACT=1"
 if not defined VICTORY_INDIRECT_BATCH        set "VICTORY_INDIRECT_BATCH=2"
-if not defined VICTORY_TEXTURE_DROP_MIPS     set "VICTORY_TEXTURE_DROP_MIPS=2"
-if not defined VICTORY_TEXTURE_MAX_DIM       set "VICTORY_TEXTURE_MAX_DIM=1024"
-if not defined VICTORY_DEPTH_DROP_STENCIL    set "VICTORY_DEPTH_DROP_STENCIL=auto"
 if not defined VICTORY_ULC_OPT               set "VICTORY_ULC_OPT=1"
 if not defined VICTORY_RENDER_PASS           set "VICTORY_RENDER_PASS=0"
-:: --- VRAM 8 GB & Streaming (автобюджет от адаптера - резерв XeSS + DirectStorage) ---
+:: --- VRAM & Streaming (автобюджет от адаптера - резерв XeSS + DirectStorage) ---
 :: set "VICTORY_VRAM_CEILING_MB=5632"
 if not defined VICTORY_CARD_BUFFERS_MB        set "VICTORY_CARD_BUFFERS_MB=768"
 if not defined VICTORY_CARD_BUFFERS_MIN_KB    set "VICTORY_CARD_BUFFERS_MIN_KB=64"
@@ -123,7 +152,6 @@ if not defined VICTORY_CARD_WINDOWS_MB        set "VICTORY_CARD_WINDOWS_MB=256"
 if not defined VICTORY_CARD_REHASH_RUNS       set "VICTORY_CARD_REHASH_RUNS=1"
 if not defined VICTORY_LEVELS_ON_DEMAND       set "VICTORY_LEVELS_ON_DEMAND=1"
 if not defined VICTORY_LEVELS_MIN_KB          set "VICTORY_LEVELS_MIN_KB=256"
-if not defined VICTORY_TEXTURE_BUDGET_MB      set "VICTORY_TEXTURE_BUDGET_MB=3200"
 if not defined VICTORY_TEXTURE_STAGE_MS       set "VICTORY_TEXTURE_STAGE_MS=8"
 if not defined VICTORY_RESIDENCY_HIGH         set "VICTORY_RESIDENCY_HIGH=1"
 if not defined VICTORY_STAGING_BLOCK_MB       set "VICTORY_STAGING_BLOCK_MB=8"
@@ -147,8 +175,6 @@ if not defined VICTORY_LIBRARY_STORE_LATER    set "VICTORY_LIBRARY_STORE_LATER=1
 if not defined VICTORY_LOG if not defined RUST_LOG set "VICTORY_LOG=info"
 if not defined VICTORY_CPU_VISIBLE_VRAM_MB    set "VICTORY_CPU_VISIBLE_VRAM_MB=0"
 if not defined KLBF_8GB_SAFE                  set "KLBF_8GB_SAFE=0"
-if not defined VICTORY_TEXTURE_MIP_DROP       set "VICTORY_TEXTURE_MIP_DROP=1"
-if not defined VICTORY_TEXTURE_FORCE_MIP_DROP set "VICTORY_TEXTURE_FORCE_MIP_DROP=1"
 if not defined VICTORY_TEXTURE_ADAPTIVE_MIP   set "VICTORY_TEXTURE_ADAPTIVE_MIP=1"
 if not defined VICTORY_FAST_COPY              set "VICTORY_FAST_COPY=1"
 :: KLBF_EMERGENCY_RECLAIM оставить ВЫКЛЮЧЕННЫМ (вызывает трэшинг/флики текстур)
@@ -266,19 +292,20 @@ if not exist "%GAME_EXE%" (
 set "LOG_FILE=%VICTORY_LOG_DIR%\arc_a580_%RUN_STAMP%.log"
 
 echo ============================================================================
-echo [Arc A580] Binary:      %VICTORY_EXE%
-echo [Arc A580] Game:        %GAME_EXE% (--console %VICTORY_CONSOLE%)
-echo [Arc A580] Agility SDK: %VICTORY_D3D12_SDK_PATH%
-echo [Arc A580] DXC:         %VICTORY_DXC_DIR%
-echo [Arc A580] XeSS 2 SDK:  %VICTORY_XESS_DIR% (XeSS=%VICTORY_XESS%:%VICTORY_XESS_QUALITY%, XeLL=%VICTORY_XELL%, FG=%VICTORY_XESS_FG%)
-echo [Arc A580] Intel Ext:   cached_blob=%VICTORY_INTEL_CACHED_BLOB%/%VICTORY_INTEL_BLOB_STAGE2%, bg_work=%VICTORY_D3D12_BACKGROUND%, throttle=%VICTORY_INTEL_THROTTLE%, single_submit=%VICTORY_WORLD_SINGLE_SUBMIT%
-echo [Arc A580] ShaderCfg:   wave=%VICTORY_WAVE_SIZE_MODE%, group_sync=%VICTORY_GROUP_SYNC%, helper_own=%VICTORY_HELPER_OWN%, stride_cbv=%VICTORY_STRIDE_CBV%, opt=%VICTORY_SHADER_OPT%, max_tex_dim=%VICTORY_TEXTURE_MAX_DIM%
-echo [Arc A580] Memory PR2:  pool_gate=%VICTORY_POOL_GATE%, staging_kept=%VICTORY_STAGING_KEPT%, shadow_idle=%VICTORY_SHADOW_IDLE_POOL_MB%M, preludes=%VICTORY_MAX_PRELUDES%, dstorage_stg=%VICTORY_DSTORAGE_STAGING_MB%M
-echo [Arc A580] CPU PR3:     wc_no_back=%VICTORY_WC_NO_BACK%, wc_stats=%VICTORY_WC_STATS%, reaper=%VICTORY_REAPER%, list_lazy=%KLBF_LIST_LAZY%, refresh_coalesce=%KLBF_REFRESH_COALESCE%, shrink_kept=%KLBF_SHRINK_KEPT%, priority=%KLBF_PRIORITY%
-echo [Arc A580] Wave 5-6:    subrender=%VICTORY_SUBRENDER_WORKERS%, cores=%VICTORY_CORES%, heapfeed=%VICTORY_HEAPFEED%, cbv_align=%VICTORY_HOOK_CBV_ALIGN%, formatviews=%VICTORY_FORMAT_VIEWS%, poolheap=%VICTORY_POOL_HEAP%, barrier_tex=%VICTORY_BARRIER_TEX%
-echo [Arc A580] Lighting:    ambient=%VICTORY_AMBIENT% (air=%VICTORY_AMBIENT_AIR%), skip_intro=%VICTORY_SKIP_INTRO%
-echo [Arc A580] Crash Diag:  DRED=%VICTORY_D3D12_DRED% (markers=%VICTORY_DRED_MARKERS%), Breadcrumbs=%VICTORY_INTEL_BREADCRUMBS%
-echo [Arc A580] Log file:    %LOG_FILE%
+echo [Arc] Binary:      %VICTORY_EXE%
+echo [Arc] Card:        %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%)
+echo [Arc] Game:        %GAME_EXE% (--console %VICTORY_CONSOLE%)
+echo [Arc] Agility SDK: %VICTORY_D3D12_SDK_PATH%
+echo [Arc] DXC:         %VICTORY_DXC_DIR%
+echo [Arc] XeSS 2 SDK:  %VICTORY_XESS_DIR% (XeSS=%VICTORY_XESS%:%VICTORY_XESS_QUALITY%, XeLL=%VICTORY_XELL%, FG=%VICTORY_XESS_FG%)
+echo [Arc] Intel Ext:   cached_blob=%VICTORY_INTEL_CACHED_BLOB%/%VICTORY_INTEL_BLOB_STAGE2%, bg_work=%VICTORY_D3D12_BACKGROUND%, throttle=%VICTORY_INTEL_THROTTLE%, single_submit=%VICTORY_WORLD_SINGLE_SUBMIT%
+echo [Arc] ShaderCfg:   wave=%VICTORY_WAVE_SIZE_MODE%, group_sync=%VICTORY_GROUP_SYNC%, helper_own=%VICTORY_HELPER_OWN%, stride_cbv=%VICTORY_STRIDE_CBV%, opt=%VICTORY_SHADER_OPT%, max_tex_dim=%VICTORY_TEXTURE_MAX_DIM%
+echo [Arc] Memory PR2:  pool_gate=%VICTORY_POOL_GATE%, staging_kept=%VICTORY_STAGING_KEPT%, shadow_idle=%VICTORY_SHADOW_IDLE_POOL_MB%M, preludes=%VICTORY_MAX_PRELUDES%, dstorage_stg=%VICTORY_DSTORAGE_STAGING_MB%M
+echo [Arc] CPU PR3:     wc_no_back=%VICTORY_WC_NO_BACK%, wc_stats=%VICTORY_WC_STATS%, reaper=%VICTORY_REAPER%, list_lazy=%KLBF_LIST_LAZY%, refresh_coalesce=%KLBF_REFRESH_COALESCE%, shrink_kept=%KLBF_SHRINK_KEPT%, priority=%KLBF_PRIORITY%
+echo [Arc] Wave 5-6:    subrender=%VICTORY_SUBRENDER_WORKERS%, cores=%VICTORY_CORES%, heapfeed=%VICTORY_HEAPFEED%, cbv_align=%VICTORY_HOOK_CBV_ALIGN%, formatviews=%VICTORY_FORMAT_VIEWS%, poolheap=%VICTORY_POOL_HEAP%, barrier_tex=%VICTORY_BARRIER_TEX%
+echo [Arc] Lighting:    ambient=%VICTORY_AMBIENT% (air=%VICTORY_AMBIENT_AIR%), skip_intro=%VICTORY_SKIP_INTRO%
+echo [Arc] Crash Diag:  DRED=%VICTORY_D3D12_DRED% (markers=%VICTORY_DRED_MARKERS%), Breadcrumbs=%VICTORY_INTEL_BREADCRUMBS%
+echo [Arc] Log file:    %LOG_FILE%
 echo ============================================================================
 echo.
 
@@ -287,9 +314,9 @@ set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.
 echo ============================================================================
-echo [Arc A580] Process exited with code %EXIT_CODE%.
-echo [Arc A580] Full log:    %LOG_FILE%
-echo [Arc A580] Crash dumps: %LOCALAPPDATA%\victory\cache\pipelines
+echo [Arc] Process exited with code %EXIT_CODE%.
+echo [Arc] Full log:    %LOG_FILE%
+echo [Arc] Crash dumps: %LOCALAPPDATA%\victory\cache\pipelines
 echo ============================================================================
 if not defined VICTORY_NO_PAUSE pause
 exit /b %EXIT_CODE%
@@ -333,11 +360,12 @@ set /a PREBUILD_ATTEMPT=1
 set /a PREBUILD_MAX_ATTEMPTS=10
 
 echo ============================================================================
-echo [Arc A580 PREBUILD] Binary:    %VICTORY_EXE%
-echo [Arc A580 PREBUILD] Target:    %SHADERS_TARGET% (shards=%VICTORY_PREBUILD_SHARDS%, jobs/shard=%VICTORY_PREBUILD_JOBS%, early_only=%PREBUILD_EARLY_ONLY%, timeout=%VICTORY_PREBUILD_TIMEOUT_S%s)
-echo [Arc A580 PREBUILD] ShaderCfg: wave=%VICTORY_WAVE_SIZE_MODE%, group_sync=%VICTORY_GROUP_SYNC%, helper_own=%VICTORY_HELPER_OWN%, stride_cbv=%VICTORY_STRIDE_CBV%, opt=%VICTORY_SHADER_OPT%
-echo [Arc A580 PREBUILD] Cache:     cached_blob=%VICTORY_INTEL_CACHED_BLOB%/%VICTORY_INTEL_BLOB_STAGE2%
-echo [Arc A580 PREBUILD] Log:       %LOG_BASE%*.log
+echo [Arc PREBUILD] Binary:    %VICTORY_EXE%
+echo [Arc PREBUILD] Card:      %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%)
+echo [Arc PREBUILD] Target:    %SHADERS_TARGET% (shards=%VICTORY_PREBUILD_SHARDS%, jobs/shard=%VICTORY_PREBUILD_JOBS%, early_only=%PREBUILD_EARLY_ONLY%, timeout=%VICTORY_PREBUILD_TIMEOUT_S%s)
+echo [Arc PREBUILD] ShaderCfg: wave=%VICTORY_WAVE_SIZE_MODE%, group_sync=%VICTORY_GROUP_SYNC%, helper_own=%VICTORY_HELPER_OWN%, stride_cbv=%VICTORY_STRIDE_CBV%, opt=%VICTORY_SHADER_OPT%
+echo [Arc PREBUILD] Cache:     cached_blob=%VICTORY_INTEL_CACHED_BLOB%/%VICTORY_INTEL_BLOB_STAGE2%
+echo [Arc PREBUILD] Log:       %LOG_BASE%*.log
 echo ============================================================================
 echo.
 
@@ -368,11 +396,11 @@ goto :prebuild_done
 
 :prebuild_resume_msg
 echo.
-echo [Arc A580 PREBUILD] Watchdog caught an IGC hang and recorded it in warm-bad.txt; resuming attempt %PREBUILD_ATTEMPT%/%PREBUILD_MAX_ATTEMPTS%...
+echo [Arc PREBUILD] Watchdog caught an IGC hang and recorded it in warm-bad.txt; resuming attempt %PREBUILD_ATTEMPT%/%PREBUILD_MAX_ATTEMPTS%...
 goto :prebuild_retry
 
 :prebuild_done
 echo.
-echo [Arc A580 PREBUILD] Finished with code %EXIT_CODE%. Logs: %LOG_BASE%*.log
+echo [Arc PREBUILD] Finished with code %EXIT_CODE%. Logs: %LOG_BASE%*.log
 if not defined VICTORY_NO_PAUSE pause
 exit /b %EXIT_CODE%
