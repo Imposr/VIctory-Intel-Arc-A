@@ -6119,8 +6119,11 @@ impl Host {
         self.vendor_id == 0x8086
     }
 
-    pub(crate) fn is_arc_a580(&self) -> bool {
-        self.is_intel() && self.device_id == 0x56a2
+    /// Intel drivers refuse shader-visible view heaps past 1,000,000 descriptors
+    /// even on resource binding tier 3 (measured on Arc A580 `0x56a2` and Arc A770
+    /// `0x56a0`), so the view-heap probe starts at that cap instead of 2^21.
+    pub(crate) fn caps_view_heaps(&self) -> bool {
+        self.is_intel()
     }
 
     pub(crate) fn is_amd(&self) -> bool {

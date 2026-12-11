@@ -1628,7 +1628,8 @@ pub(crate) fn near_heaps(va: u64) -> String {
 }
 
 /// The host's limit for shader-visible view heaps on resource binding
-/// tiers 1 and 2; tier 3 hardware may take more.
+/// tiers 1 and 2; tier 3 hardware may take more (AMD), but Intel Arc stops
+/// here on tier 3 too (`Host::caps_view_heaps`).
 const PORTABLE_VIEWS: u32 = 1_000_000;
 
 /// The size of every host view heap on a host that takes more than
@@ -1683,7 +1684,7 @@ pub(crate) fn probe_view_limit() {
         let requested = std::env::var("VICTORY_VIEW_LIMIT")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok());
-        let views = view_count(host.is_arc_a580(), requested, fits);
+        let views = view_count(host.caps_view_heaps(), requested, fits);
         tracing::info!(
             views,
             "host view heaps hold {views} views; view indices are clamped to the null slot at the end from the first shader on"
