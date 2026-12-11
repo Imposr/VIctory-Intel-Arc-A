@@ -112,6 +112,8 @@ pub mod xess;
 #[cfg(windows)]
 pub use host::on_failure;
 #[cfg(windows)]
+pub use hostmem::{title_pages_committed, title_pages_released, title_pages_reserved};
+#[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_view};
 #[cfg(windows)]
 pub use watch::{

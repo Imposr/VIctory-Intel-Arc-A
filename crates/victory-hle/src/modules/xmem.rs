@@ -393,6 +393,17 @@ struct Section {
 }
 
 impl Section {
+    /// Marks page `p` committed; counts it for the `[HOST RAM]` report the
+    /// first time (`victory_gpu::title_pages_committed`). Under Wine the
+    /// section was committed, and counted, whole when made.
+    fn mark_committed(&self, p: usize) {
+        let bit = 1u64 << (p % 64);
+        let was = self.committed[p / 64].fetch_or(bit, Ordering::AcqRel);
+        if was & bit == 0 && !on_wine() {
+            victory_gpu::title_pages_committed(PAGE as u64);
+        }
+    }
+
     /// Where bytes of `n` pages from page `index` on can be written,
     /// whether or not the pages are mapped anywhere, committed.
     ///
@@ -433,7 +444,7 @@ impl Section {
                 return None;
             }
             for p in page..page + run {
-                self.committed[p / 64].fetch_or(1 << (p % 64), Ordering::AcqRel);
+                self.mark_committed(p);
             }
             page += run;
         }
@@ -459,10 +470,19 @@ impl Section {
             return false;
         }
         for p in pages {
-            let (word, bit) = bit(p);
-            word.fetch_or(bit, Ordering::AcqRel);
+            self.mark_committed(p);
         }
         true
+    }
+
+    /// Bytes of this section's pages marked committed.
+    fn committed_bytes(&self) -> u64 {
+        let pages: u64 = self
+            .committed
+            .iter()
+            .map(|w| u64::from(w.load(Ordering::Acquire).count_ones()))
+            .sum();
+        pages * PAGE as u64
     }
 }
 
@@ -484,6 +504,11 @@ impl Drop for Section {
                 })
             };
         }
+        // For the `[HOST RAM]` report: what this section held goes (under
+        // Wine it was counted whole when made).
+        let size = (self.pages * PAGE) as u64;
+        victory_gpu::title_pages_released(if on_wine() { size } else { self.committed_bytes() });
+        victory_gpu::title_pages_reserved(false, size);
         // SAFETY: our handle; views keep the section alive on their own.
         unsafe { CloseHandle(self.handle) };
     }
@@ -680,6 +705,12 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     // For the GPU side's in-place census: only a committed section can be
     // opened as a host heap.
     victory_gpu::title_memory_section(handle as usize, size as u64, on_wine());
+    // For the `[HOST RAM]` report: sizes only. Under Wine the section is
+    // committed whole now; elsewhere pages count as they are committed.
+    victory_gpu::title_pages_reserved(true, size as u64);
+    if on_wine() {
+        victory_gpu::title_pages_committed(size as u64);
+    }
     let section = Arc::new(Section {
         handle,
         pages: n,
@@ -2184,6 +2215,44 @@ mod tests {
         assert!(!map_alias(b as u64, at(a, 1) as u64, PAGE as u64));
         assert_eq!(XMemFreePhysicalPages(3, pages.as_ptr()), 1);
         assert_eq!(XMemIsToolsMemAvailable(), 0);
+    }
+
+    /// The `[HOST RAM]` report counts a title page once, however many
+    /// addresses show it (`Section::mark_committed`): two pages mapped, one
+    /// of them shown again elsewhere, are two pages committed.
+    #[test]
+    fn a_page_shown_at_two_addresses_counts_once() {
+        let mut pages = [0usize; 2];
+        let mut n = 2;
+        assert_eq!(XMemAllocatePhysicalPages(0, &mut n, pages.as_mut_ptr()), 1);
+        let section = page_table().pages[&pages[0]].section.clone();
+        if !on_wine() {
+            assert_eq!(section.committed_bytes(), 0, "nothing committed before mapping");
+        }
+        let reserve = || {
+            XMemVirtualAlloc(
+                std::ptr::null_mut(),
+                2 * PAGE,
+                MEM_RESERVE | PAGES_64K,
+                0,
+                PAGE_READWRITE,
+            )
+        };
+        let (a, b) = (reserve(), reserve());
+        assert!(!a.is_null() && !b.is_null());
+        assert_eq!(XMemMapPhysicalPages(a, 2, pages.as_ptr()), a);
+        // Page 1 again, at `b`.
+        assert_eq!(XMemMapPhysicalPages(b, 1, pages[1..].as_ptr()), b);
+        // SAFETY: both views are mapped read-write.
+        unsafe {
+            a.cast::<u8>().write(1);
+            b.cast::<u8>().write(2);
+        }
+        if !on_wine() {
+            assert_eq!(section.committed_bytes(), 2 * PAGE as u64);
+        }
+        drop(section);
+        assert_eq!(XMemFreePhysicalPages(2, pages.as_ptr()), 1);
     }
 
     /// A thread that reads a mapped page in place, as the GPU side reads a

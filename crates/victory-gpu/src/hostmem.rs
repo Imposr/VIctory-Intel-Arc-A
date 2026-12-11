@@ -5,8 +5,10 @@
 //! Series S title budget of 7.6 GB (`build_test_log.md`), and nothing said
 //! where the rest went. This sums the process's committed memory by kind:
 //!
-//! - **mapped**: file-mapping views, which is where `xmem` serves the
-//!   title's console memory from (plus any driver memory mapped that way);
+//! - **mapped**: file-mapping views. `xmem` shows the title's console
+//!   memory through views, often more than one per page (aliases, kept
+//!   windows), so this counts the same memory more than once; the title's
+//!   real figure comes from [`title_pages`], counted where `xmem` commits it;
 //! - **private**: heaps and private allocations: the layer's own copies,
 //!   staging and caches, and the graphics driver's memory;
 //! - **image**: loaded executables and DLLs, the title's code included.
@@ -15,7 +17,41 @@
 //! layout, and reports byte totals only: no addresses, names or paths.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+
+/// Bytes of the title's physical pages (`xmem` sections): asked for, and
+/// committed (each page counted once, however many views show it).
+static TITLE_RESERVED: AtomicU64 = AtomicU64::new(0);
+static TITLE_COMMITTED: AtomicU64 = AtomicU64::new(0);
+
+/// `xmem` made (`true`) or freed (`false`) a section of `bytes` of title pages.
+pub fn title_pages_reserved(made: bool, bytes: u64) {
+    if made {
+        TITLE_RESERVED.fetch_add(bytes, Relaxed);
+    } else {
+        sub(&TITLE_RESERVED, bytes);
+    }
+}
+
+/// `xmem` committed `bytes` of title pages not committed before.
+pub fn title_pages_committed(bytes: u64) {
+    TITLE_COMMITTED.fetch_add(bytes, Relaxed);
+}
+
+/// `xmem` freed a section whose committed pages came to `bytes`.
+pub fn title_pages_released(bytes: u64) {
+    sub(&TITLE_COMMITTED, bytes);
+}
+
+fn sub(counter: &AtomicU64, bytes: u64) {
+    let _ = counter.fetch_update(Relaxed, Relaxed, |v| Some(v.saturating_sub(bytes)));
+}
+
+/// `(asked for, committed)` bytes of the title's physical pages.
+pub(crate) fn title_pages() -> (u64, u64) {
+    (TITLE_RESERVED.load(Relaxed), TITLE_COMMITTED.load(Relaxed))
+}
 
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
@@ -138,6 +174,25 @@ mod tests {
         let (private, working) = process();
         assert!(private > 0 && working > 0);
         drop(block);
+    }
+
+    #[test]
+    fn title_page_counters_add_and_release_without_going_below_zero() {
+        // Other tests in this process may move the counters: compare deltas.
+        let (asked0, committed0) = title_pages();
+        title_pages_reserved(true, 10 << 20);
+        title_pages_committed(4 << 20);
+        title_pages_committed(2 << 20);
+        let (asked1, committed1) = title_pages();
+        assert_eq!(asked1 - asked0, 10 << 20);
+        assert_eq!(committed1 - committed0, 6 << 20);
+        title_pages_released(6 << 20);
+        title_pages_reserved(false, 10 << 20);
+        assert_eq!(title_pages(), (asked0, committed0));
+        // A release larger than what is counted stops at zero.
+        let mut c = AtomicU64::new(1);
+        sub(&c, 5);
+        assert_eq!(*c.get_mut(), 0);
     }
 
     #[test]

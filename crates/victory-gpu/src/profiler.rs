@@ -805,6 +805,7 @@ fn emit_report(
     // names or paths.
     let (private_commit, working_set) = crate::hostmem::process();
     let kinds = crate::hostmem::committed();
+    let (title_asked, title_committed) = crate::hostmem::title_pages();
     let (budget_gpu, budget_std) = crate::console::current().title_memory();
     let _ = writeln!(out);
     let _ = writeln!(out, "[HOST RAM (this process)]");
@@ -817,10 +818,16 @@ fn emit_report(
     );
     let _ = writeln!(
         out,
-        "  Committed by kind: mapped (title memory) {} MiB | private (layer + driver) {} MiB | image (code) {} MiB | {} regions",
-        kinds.mapped >> 20,
+        "  Title physical pages: {} MiB committed of {} MiB asked for (each page counted once)",
+        title_committed >> 20,
+        title_asked >> 20,
+    );
+    let _ = writeln!(
+        out,
+        "  Committed by kind: private (layer + driver + title's direct allocations) {} MiB | image (code) {} MiB | mapped views {} MiB (title pages shown at several addresses, counted per view) | {} regions",
         kinds.private >> 20,
         kinds.image >> 20,
+        kinds.mapped >> 20,
         kinds.regions,
     );
     let _ = write!(
