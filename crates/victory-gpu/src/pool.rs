@@ -148,7 +148,12 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     let vram_pressure = crate::residency::vram_pressured();
     let vram_critical = crate::residency::vram_critical();
     let keep = crate::host::keep_freed() && !host_pressure && !vram_pressure;
-    let limit = spares(memory, keep, crate::residency::is_8gb_class());
+    let limit = spares(
+        memory,
+        keep,
+        crate::residency::is_8gb_class(),
+        crate::residency::effective_vram_soft_ceiling,
+    );
     SPARES.store(limit, Ordering::Relaxed);
     let tick = now();
     let finished = crate::host::finished_count();
@@ -191,13 +196,20 @@ fn texture_rest_ms(vram_pressure: bool, vram_critical: bool, above_80_soft: bool
     }
 }
 
-fn spares(memory: Option<[u64; 4]>, keep: bool, is_8gb: bool) -> usize {
+/// `soft_ceiling` maps the DXGI budget to the soft VRAM ceiling; `room` passes
+/// `residency::effective_vram_soft_ceiling`, which depends on the live adapter.
+fn spares(
+    memory: Option<[u64; 4]>,
+    keep: bool,
+    is_8gb: bool,
+    soft_ceiling: impl Fn(u64) -> u64,
+) -> usize {
     if !keep {
         return 0;
     }
     match memory {
         Some([dxgi_budget, used, ..]) => {
-            let soft = crate::residency::effective_vram_soft_ceiling(dxgi_budget);
+            let soft = soft_ceiling(dxgi_budget);
             if soft > 0 && u128::from(used) * 100 < u128::from(soft) * 85 {
                 if is_8gb { SPARE_8GB_MAX } else { SPARE_LARGE_MAX }
             } else if is_8gb {
@@ -1213,9 +1225,19 @@ mod tests {
 
     #[test]
     fn spares_respects_8gb_cap_and_pressure() {
-        assert_eq!(spares(Some([7329 << 20, 4000 << 20, 0, 0]), true, true), SPARE_8GB_MAX);
-        assert_eq!(spares(Some([7329 << 20, 6000 << 20, 0, 0]), true, true), 0);
-        assert_eq!(spares(Some([7329 << 20, 4000 << 20, 0, 0]), false, true), 0);
+        // Ceilings for an explicit card size, not the process-wide adapter VRAM that
+        // device-creating tests record (a 16 GB card there used to fail this test).
+        let on_card = |vram_mib: u64, used_mib: u64, keep: bool| {
+            let soft =
+                |budget| crate::residency::compute_vram_ceilings(budget, vram_mib << 20, None).0;
+            let is_8gb = vram_mib <= 8192;
+            spares(Some([7329 << 20, used_mib << 20, 0, 0]), keep, is_8gb, soft)
+        };
+        assert_eq!(on_card(8192, 4000, true), SPARE_8GB_MAX);
+        assert_eq!(on_card(8192, 6000, true), 0);
+        assert_eq!(on_card(8192, 4000, false), 0);
+        // A 16 GB card with the same budget scales its soft ceiling up, so 6000 MiB keeps spares.
+        assert_eq!(on_card(16384, 6000, true), SPARE_LARGE_MAX);
     }
 
     #[test]
