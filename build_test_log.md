@@ -1,0 +1,153 @@
+# Build & Test Log — Intel Arc A770 16 GB (first in-game run)
+
+**Date:** 2026-12-10 / 2026-12-11 (local time, EST)
+**Build:** `target\release\victory.exe` (`cargo build --release -p victory --features xess`), commit `8365214` (before the mesh-rest port)
+**Launcher:** `launch_arc_a580.cmd` (VRAM-class detection), console profile Series S
+
+The title is referred to only by its executable (`game_scarlett_master.exe`), following the repository's convention of
+not naming it. No game data is included in this log.
+
+---
+
+## 1. Test machine
+
+| Item | Value |
+| :--- | :--- |
+| GPU | Intel Arc A770 16 GB (`0x8086:0x56A0`), 16,258 MiB dedicated (DXGI), driver `32.0.101.9175` |
+| Other GPU | AMD Radeon integrated (`0x1002:0x164E`), DXGI adapter 1. The A770 is adapter 0, the one `victory.exe` uses |
+| OS | Windows 11 (build 26300) |
+| System RAM | 23.2 GB visible (24 GB installed); commit limit 41.2 GB (RAM + page file) |
+| Runtime | Agility SDK `D3D12Core.dll` 1.620.2 from `D:\D3D12` (SHA-256 `70a6d47d…aeaa0`) |
+| Shader compiler | DXC 1.9.2609.5 (`dxil.dll` SHA-256 `64be2368…c2ac`, `dxcompiler.dll` `0689e2fe…fc59`), Microsoft-signed, in the repo root |
+| XeSS | Off (`VICTORY_XESS=0`): `libxell.dll` was not available |
+
+All three runtime hashes match the ones pinned by the MEOWPC A750 fork's `get-runtime.ps1`.
+
+## 2. Capability probe (A770 vs A580)
+
+Measured with a temporary unit test on this A770. Every value matches the A580:
+
+| Capability | A770 result |
+| :--- | :--- |
+| `DoublePrecisionFloatShaderOps` | FALSE |
+| `WaveLaneCountMin/Max` | 8 .. 32 |
+| `AtomicInt64OnTypedResourceSupported` | FALSE |
+| `BarycentricsSupported` | FALSE |
+| Resource binding tier | 3 |
+| Shader-visible CBV/SRV/UAV heap | 1,000,000 OK; 1,048,576 / 1,500,000 / 2,097,152 refused (`E_INVALIDARG`) |
+| `igdext64.dll` | Loads; XMX on, async compute on, Get Cached Blob works (fingerprint `8086_56a0_…_32.0.101.9175`) |
+
+## 3. Automated checks (repository checklist)
+
+All passed on this A770, after the fixes in commits `b735ff0` (pool test) and `34df61a` (allocator test race):
+
+- `cargo xtask policy`: pass
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: pass
+- `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`: pass
+- `cargo test -p victory-shader --lib`: pass
+- `cargo test -p victory-gpu --lib --features xess -- --test-threads=1`: pass
+- `cargo test --workspace --locked`: pass (1,552 tests passed, 0 failed across the checklist)
+- `cargo build --release -p victory --features xess`: pass
+
+## 4. Shader pre-build (`--prebuild-fast`)
+
+| Run | Settings | Result |
+| :--- | :--- | :--- |
+| 23:24 | Placeholder path `C:\Path\To\Game\shaders.rpf` | Nothing to build (0.4 s); the path did not exist |
+| 23:50 | Real path, **environment variables not set** | Ran on Windows' built-in `D3D12Core.dll` and the Windows SDK's DXC 1.9.2602. Stopped by the user after about 3.5 min |
+| 23:54:15 | `VICTORY_D3D12_SDK_PATH=D:\D3D12`, `VICTORY_XESS=0` | Completed in 1,613 s. Verified in the running workers: Agility 1.620.2 and DXC 1.9.2609.5 |
+| 23:54:35 | Second copy started by hand in Terminal 1, at the same time | Completed in 1,616 s, sharing the same cache |
+
+Pipeline counts (4 shards, 3 threads each, IGC watchdog 240 s):
+- 28,164 pipelines in the pack, about 15,000 in the early set per shard; 12,149–13,453 already built when each shard started
+- Per shard: about 1,900–2,400 made, about 850–1,100 found in the driver library
+- About 186–193 per shard skipped with "the host refuses it": the known Xe-HPG capability limits (64-bit typed atomics, FP64, Wave64 LDS)
+- 0 shaders quarantined to `warm-bad.txt`. One compile crash per shard in the second run, retried alone
+- Pipeline cache afterwards: 1.1 GB in `%LOCALAPPDATA%\victory\cache\pipelines`
+
+## 5. In-game run — `arc_a580_20261211_002408.log`
+
+**Started:** 00:24:08 · **Stopped:** 00:33:58 (stopped deliberately by request, about 10 min) · **Errors:** 0 · **TDRs / device removed:** 0
+
+### Startup (verified from the log)
+- `host D3D12 adapter`: A770, `is_8gb_class=false`, residency soft / hard **14,307 / 14,957 MiB** (A580: about 6,600 / 7,000)
+- Agility SDK 620 from `D:\D3D12`; DXC 1.9 from the repo root
+- View heaps: 1,000,000 descriptors; render pass tier 2 (render passes off)
+- VRAM class reported by the launcher: `large` (16,384 MiB)
+
+### Timeline
+
+| Time | Phase | fps | Draws/frame | Dropped | VRAM dedicated | Shared |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 00:24–00:29 | Initial setup screens (2D) | 30.0 locked | 20 | 0 | 598 MiB | 89 MiB |
+| 00:29:47 | Next setup screen | 30.0 | 50 | 0 | 611 MiB | 97 MiB |
+| 00:30:48 | Entering the 3D world | 4.8 (avg 15.9, min 0.5) | 1,642 | 2,044 | 4,947 MiB | 3,527 MiB |
+| 00:31:50 | 3D, loading | 4.2 (avg 6.3) | 2,712 | 1,692 | 6,738 MiB | 3,748 MiB |
+| 00:32:51 | 3D, **black screen** reported | 3.5 (avg 3.8, min 1.9) | 2,520 | 1,290 | 7,816 MiB | 3,652 MiB |
+| 00:33:52 | 3D | 6.7 (avg 2.1, min 0.2) | 223 | 1,067 | 8,862 MiB | 3,224 MiB |
+
+In 3D: 1.9–7.9 fps, 127–533 ms per frame; GPU busy about 95–185 ms per frame; CPU preparation 32–335 ms per frame
+(worst spike 312 ms of texture uploads).
+
+### What went wrong: a black picture in 3D
+The renderer kept producing frames (1,600–2,900 draws per frame), but the picture was black. Two starvations, both made
+worse by system memory running out:
+
+1. **Shader pipelines not ready.** About 1,000–1,190 pipelines were being compiled live; it fell only slowly (1,313, then
+   1,188, then 1,014). Draws whose pipeline wasn't ready were dropped (`pso=` 1,100–1,900 per frame, plus 140–1,940
+   `builder` drops). Missing lighting and compose passes produce a black frame.
+2. **Textures not uploaded.** The texture backlog grew from about 24,500 to 28,300 deferred uploads, with only 20–50 small
+   uploads (about 1 MB) per frame. The log states why: `host memory pressure: limiting texture prefetch and idle upload
+   storage` (physical free 1,831 MiB at the time).
+
+### System memory (measured with Windows counters during the run)
+
+| Time | Game private memory | Commit free | RAM free |
+| :--- | :--- | :--- | :--- |
+| about 00:30:50 | 15.0 GB | 1.0 GB | 0.6 GB |
+| about 00:31:50 | 16.5 GB | 0.6 GB | 0.2 GB |
+| about 00:32:30 | 16.7–17.5 GB | 1.1–1.5 GB | 0.3–0.7 GB |
+| after stopping the game | — | 20.7 GB | 11.1 GB |
+
+The project guide asks for 32 GB of RAM, or a 32–48 GB page file. With about 24 GB of RAM and a 41 GB commit limit, the
+game ran Windows out of commit within about 2 minutes of entering 3D.
+
+### Warnings (182 total, 0 errors)
+
+| Count | Warning | Meaning |
+| :--- | :--- | :--- |
+| 76 + 18 | `slow indirect compaction` (`batch_open` / `split`) | CPU-side indirect-draw compaction taking 6–28 ms; symptom of the starved CPU |
+| 60 | `a texture picked by index changed after its upload with nothing to tell` | Bindless texture updated after upload; known streaming behaviour |
+| 29 | `precompiled pipeline rejected` (`0x1c8`: 0 of 25,450 accepted; `0x218`: 9 of 2,718) | Built-in precompiled shaders don't match, so they are compiled instead. Worth checking against the A580 |
+| 7 | `host mesh pipeline refused` / `host pipeline refused` (`0x80070057`) | Known Xe-HPG limits (roadmap Priority 2: 64-bit typed atomics), same as on the A580 |
+| 7 | `buffer views off their copy's elements` | Refused buffer views read zeros |
+| 2 | `method not implemented` (pipeline state `0x58`, command list `0x1a8`) | Unimplemented console API slots |
+| 1 each | missing `libxell.dll`; blocked `amd_fidelityfx_upscaler_xbox.dll`; `host memory pressure`; heap capped at 1,000,000 | Expected with XeSS off; by design; RAM pressure; Intel heap limit |
+
+## 6. Conclusions
+
+1. **The A770 adaptation works as designed:** the card is detected as 16 GB, residency ceilings scale to about 14.3 GB, and
+   the runtime and compiler are the tested versions. 2D screens run at a locked 30 fps.
+2. **The 3D failure was memory starvation, not a GPU fault:** 0 errors, 0 TDRs, GPU about 6% busy in 2D. System commit ran
+   out about 2 minutes after the world started loading.
+3. **The large-card texture profile probably made it worse on this PC.** Without the A580's 3200 MB texture budget and
+   mip drops, textures are up to 4–16 times larger to stage in system RAM. That suits a 16 GB card only when the PC has the
+   RAM to match.
+4. **The first world load is also shader-bound:** `--prebuild-fast` covers only the early set, so about 1,000+ pipelines
+   compile live on the first visit.
+
+## 7. Next steps
+
+- [ ] Page file to 32,768 MB initial / 49,152 MB maximum, then restart Windows (the guide's fix for less than 32 GB RAM)
+- [ ] A/B run with `VICTORY_VRAM_CLASS=8gb` (A580 texture profile) to isolate the large-card profile's effect
+- [ ] Optionally `--prebuild-all` before playing, to compile the full set
+- [ ] Port the MEOWPC fork's mesh-rest fix, which stops `DXGI_ERROR_DEVICE_HUNG` about 2 minutes into the world on DG2 (in progress)
+- [ ] Make the launcher choose the texture profile from system RAM as well as VRAM
+- [ ] Install XeSS 2.x (`libxess.dll` + `libxell.dll`) and retest with upscaling on
+
+## Log files
+
+All under `%LOCALAPPDATA%\victory\logs\`:
+- `arc_a580_20261211_002408.log`: in-game run (UTF-16)
+- `arc_a580_prebuild_20261210_235415_s0..s3.out.log` and `…_235435_s0..s3.out.log`: pre-builds
+- `arc_a580_prebuild_20261210_235000_*`: stopped pre-build (wrong runtime)
