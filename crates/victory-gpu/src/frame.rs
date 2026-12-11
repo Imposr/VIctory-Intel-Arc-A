@@ -66,6 +66,11 @@ struct Clock {
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
+/// Held by tests that advance [`FRAME`] or need it to stay put (parallel tests
+/// share the process-wide frame count).
+#[cfg(test)]
+pub(crate) static FRAME_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -240,6 +245,7 @@ mod tests {
 
     #[test]
     fn waits_end_on_ticks_and_count_frames() {
+        let _frame = FRAME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let null = std::ptr::null();
         assert_eq!(set_interval(null, null, 2_000, 1, 0), S_OK);
         let mut first = 0;

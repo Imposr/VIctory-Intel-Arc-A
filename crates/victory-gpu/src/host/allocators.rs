@@ -297,6 +297,10 @@ mod tests {
         let Some(host) = super::super::host() else {
             return;
         };
+        // "Same frame" below means `frame::current()` must not move mid-test.
+        let _frame = crate::frame::FRAME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let (lease1, list1) = create(&host.device).expect("create list1");
         let alloc1 = lease1.pooled.allocator.clone();
         unsafe { list1.Close() }.expect("close list1");
