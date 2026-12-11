@@ -145,6 +145,42 @@ game ran Windows out of commit within about 2 minutes of entering 3D.
 - [x] Make the launcher choose the texture profile from system RAM as well as VRAM (commit `def7e49`: this PC now gets the 8 GB profile automatically, which also covers the A/B test above)
 - [ ] Install XeSS 2.x (`libxess.dll` + `libxell.dll`) and retest with upscaling on
 
+## 8. Second in-game run: picture working (`arc_a580_20261211_040958.log`)
+
+**Started:** 04:09:58 local · **Ended:** 04:17:18 by closing the window (clean shutdown) · **Errors:** 0 · **TDRs / hangs:** 0
+**Build:** commit `604ab18` with mesh rest (`VICTORY_MESH_REST=draw`), launched with `PLAY.cmd` after `SETUP.cmd` and `PREBUILD.cmd`
+
+What changed since run 1:
+- **Page file:** 24 GB on C: (SSD) plus 18 GB on D:. Commit limit 41.5 GB → **65.2 GB**.
+- **Runtime:** `SETUP.cmd` installed Agility 1.620 in `D3D12\`, DXC 1.9 and XeSS 2.1.1. **XeSS-SR and XeLL are on.**
+- **Texture profile:** the launcher picked the A580 8 GB profile automatically (16,384 MiB card, 23,722 MiB RAM, under the 30 GiB line).
+- **Shader cache:** moved to `E:\victory\cache` (`VICTORY_CACHE_DIR`).
+
+**Result: the 3D world renders.** The black-screen problem from run 1 is fixed.
+
+| Minute (UTC) | Average fps | Draws/frame | Dropped |
+| :--- | :--- | :--- | :--- |
+| 09:10–09:11 | 30.0 (setup screens) | 10 | 0 |
+| 09:12 | 14.5 | 1,616 | 181 |
+| 09:13 | 7.7 | 3,494 | 483 |
+| 09:14 | 5.1 | 3,199 | 260 |
+| 09:15 | 9.7 | 1,198 | 157 |
+| 09:16 | 9.1 | 2,776 | 197 |
+| 09:17 | 5.8 | 998 | 315 |
+
+- **VRAM:** about 7.1–8.0 GB of 15.5 GB dedicated, 3.4–3.7 GB shared.
+- **Dropped draws** fell sharply from run 1 (about 160–480 per frame, versus 1,300–2,300), as did the texture backlog (about 10,000–12,800 deferred, versus 25,000–28,000).
+- **Memory:** commit stayed safe (26 GB free at the peak), but **RAM was full**. The game reached 18.5 GB private (13.6 GB working set) with 0.4–0.6 GB of RAM free, and Windows paged in about 5,700 pages/s (about 22 MB/s). XeLL showed CPU render/submit time growing from 48 to 140 ms per frame. This paging is the main reason for the slowdown.
+- **Warnings:** 335, mostly slow indirect compaction (a starved CPU) plus 6 refused mesh pipelines (the known Xe-HPG limit).
+
+**Conclusion:** on this PC the A770 now renders the game at about 5–15 fps (9–10 in steadier minutes). The limit is system RAM (24 GB, against the guide's 32 GB), not the GPU, which ran about half full.
+
+### Next steps after run 2
+- [ ] More system RAM (32 GB) is the single biggest improvement available on this PC
+- [ ] Close browsers, Discord and overlays before playing; set the power plan to High performance (the A750 fork measured 3–5 → 6–9 fps from that alone)
+- [ ] A longer run (15+ min) to confirm no `DEVICE_HUNG`, which is what mesh rest prevents
+- [ ] Measure with `tools/fps-session.py` once the session is steady
+
 ## Log files
 
 All under `%LOCALAPPDATA%\victory\logs\`:
