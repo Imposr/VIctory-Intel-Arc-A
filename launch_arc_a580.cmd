@@ -238,6 +238,11 @@ if not defined VICTORY_HOOK_WCHEAP            set "VICTORY_HOOK_WCHEAP=1"
 if not defined VICTORY_HOOK_GLOBAL_TABLES     set "VICTORY_HOOK_GLOBAL_TABLES=1"
 if not defined VICTORY_BARRIER_TEX            set "VICTORY_BARRIER_TEX=1"
 
+:: --- Mesh rest (from MEOWPC A750 fork / VIctory PR #546): unbind mesh pipelines before other work ---
+:: Without it an Arc A750 hung with DXGI_ERROR_DEVICE_HUNG (0x887A0006) about 2 minutes into the world.
+:: off | bind (code default on Intel) | draw (bind + one clipped point; the mode tested on the A750)
+if not defined VICTORY_MESH_REST              set "VICTORY_MESH_REST=draw"
+
 :: --- Pre-flight Verification ---
 if not defined VICTORY_EXE (
     echo [ERROR] victory.exe not found in target\release or target\diag.

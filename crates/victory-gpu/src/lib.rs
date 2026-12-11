@@ -51,6 +51,8 @@ mod indirect;
 mod inplace;
 #[cfg(windows)]
 mod kept;
+#[cfg(windows)]
+mod mesh_rest;
 pub mod list;
 pub mod object;
 pub mod pipeline;

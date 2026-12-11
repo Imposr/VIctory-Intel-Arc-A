@@ -1698,6 +1698,11 @@ pub(crate) struct HostList {
     /// (`HostList::transition` / `HostList::settle` / `reset`), so `draw::State`
     /// never skips render-target transitions after a mid-bind texture transition.
     texture_state_epoch: std::sync::atomic::AtomicU64,
+    /// A mesh pipeline is bound on the list ([`HostList::leave_mesh`]).
+    mesh_bound: std::sync::atomic::AtomicBool,
+    /// The times the rest pipeline was bound in place of a mesh pipeline
+    /// ([`crate::mesh_rest`]).
+    rests: std::sync::atomic::AtomicU64,
     /// Counts the list in [`ALIVE`] while it lives.
     _alive: Counted,
     /// The texts of the markers `note_op` set, in order (for device-removed
@@ -5952,6 +5957,8 @@ impl Host {
             has_placed_writes: AtomicBool::new(false),
             has_twins: AtomicBool::new(false),
             texture_state_epoch: std::sync::atomic::AtomicU64::new(0),
+            mesh_bound: std::sync::atomic::AtomicBool::new(false),
+            rests: std::sync::atomic::AtomicU64::new(0),
             _alive: Counted::new(),
             #[cfg(feature = "diagnostics")]
             notes: Mutex::default(),
@@ -8761,7 +8768,32 @@ impl HostList {
         self.put_refreshes(at, &found);
     }
 
+    /// A mesh pipeline was just bound on the list.
+    pub(crate) fn mesh_bound(&self) {
+        if crate::mesh_rest::mode() != crate::mesh_rest::Mode::Off {
+            self.mesh_bound.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// If a mesh pipeline is bound, the rest pipeline in its place
+    /// ([`crate::mesh_rest`], VIctory PR #546): before anything else is
+    /// recorded.
+    pub(crate) fn leave_mesh(&self) {
+        if !self.mesh_bound.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if crate::mesh_rest::record(&self.list) {
+            self.rests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// The times the rest pipeline took a mesh pipeline's place in the list.
+    pub(crate) fn rests(&self) -> u64 {
+        self.rests.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn close(&self) {
+        self.leave_mesh();
         self.end_render_pass();
         self.flush_pending_clears();
         self.flush_buffer_barriers();
@@ -8914,6 +8946,7 @@ impl HostList {
     }
 
     fn reset_inner(&self, reopen: bool) {
+        self.mesh_bound.store(false, std::sync::atomic::Ordering::Relaxed);
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.picks.lock().unwrap_or_else(|e| e.into_inner()) = None;
         #[cfg(test)]
