@@ -11,6 +11,7 @@ In the examples below, replace **`C:\Titles\MyXboxTitle`** and **`<title>.exe`**
 - **OS:** Windows 10 x64 (19045+) or Windows 11 x64.
 - **GPU:** DirectX 12 GPU with Shader Model 6.6 support.
   - Tested on **Intel Arc A580 8 GB (Xe-HPG / Alchemist)** on Windows 10 with **Resizable BAR (ReBAR) enabled in BIOS**.
+  - **Intel Arc A770 16 GB** (Windows 11): builds and passes the full test suite; the launcher detects its 16 GB and uses the large-card texture settings. No in-game results yet (see [Roadmap — Arc A770](ROADMAP.md#arc-a770-16-gb--what-differs-from-the-a580)).
   - Upstream base also tested on **AMD Radeon RX 9070 XT / RX 6800 / RX 6900 XT** and **NVIDIA RTX** GPUs.
 - **RAM:** **32 GB RAM** recommended (or 16 GB RAM + a 32–48 GB Windows page file; heavy titles commit ~20+ GB).
 - **Disk Space:** ~15 GB free for build tools, Rust artifacts, and the per-PSO shader cache (`%LOCALAPPDATA%\victory\cache`).
@@ -71,9 +72,11 @@ Because proprietary vendor binaries are never committed to this repository (see 
 
 ---
 
-## 5. Pre-Build Shaders & Launch on Intel Arc A580
+## 5. Pre-Build Shaders & Launch on Intel Arc (A580 8 GB / A770 16 GB)
 
-The bundled [launch_arc_a580.cmd](../launch_arc_a580.cmd) script configures all verified **Intel Arc A580 8 GB + Windows 10** Series S defaults (`VICTORY_CONSOLE=series-s`, `1M` descriptor heap cap, `VICTORY_WAVE_SIZE_MODE=auto`, `VICTORY_SHADER_OPT=63`, `VICTORY_PRECOMPILED_PSO=1`, `VICTORY_TEXTURE_MAX_DIM=1024`, `VICTORY_TEXTURE_BUDGET_MB=3200`, `VICTORY_RENDER_PASS=0`, `VICTORY_TABLE_MEMO=1`, `VICTORY_LATE_WAIT=2`, `VICTORY_INTEL_CACHED_BLOB=auto`, `VICTORY_XESS=1`, `VICTORY_XESS_QUALITY=performance`, `VICTORY_XELL=1`).
+The bundled [launch_arc_a580.cmd](../launch_arc_a580.cmd) script configures all verified **Intel Arc + Windows** Series S defaults (`VICTORY_CONSOLE=series-s`, `1M` descriptor heap cap, `VICTORY_WAVE_SIZE_MODE=auto`, `VICTORY_SHADER_OPT=63`, `VICTORY_PRECOMPILED_PSO=1`, `VICTORY_RENDER_PASS=0`, `VICTORY_TABLE_MEMO=1`, `VICTORY_LATE_WAIT=2`, `VICTORY_INTEL_CACHED_BLOB=auto`, `VICTORY_XESS=1`, `VICTORY_XESS_QUALITY=performance`, `VICTORY_XELL=1`).
+
+It reads the Intel card's dedicated VRAM ([scripts/detect_arc_vram.ps1](../scripts/detect_arc_vram.ps1)) and prints it as `[Arc] Card:`. On cards up to 8.5 GiB (Arc A580 8 GB) it adds the 8 GB texture profile: `VICTORY_TEXTURE_BUDGET_MB=3200`, `VICTORY_TEXTURE_DROP_MIPS=2` + `VICTORY_TEXTURE_MAX_DIM=1024`, `VICTORY_TEXTURE_MIP_DROP=1` + `VICTORY_TEXTURE_FORCE_MIP_DROP=1` and `VICTORY_DEPTH_DROP_STENCIL=auto`. On larger cards (Arc A770 16 GB) those stay unset, so `victory.exe` uses its large-card defaults: no texture budget cap, no top-mip drop, and residency ceilings scaled to 88% / 92% of VRAM minus the XeSS reserve, clamped to the DXGI budget minus 256 MiB. Set `VICTORY_VRAM_CLASS=8gb` or `large` to override the detection. If the VRAM can't be read, the 8 GB profile is used.
 
 On Arc A580 (Series S 720p -> 1080p XeSS Performance, `arc_a580_20261203_175331.log`), this profile reaches **12.0–13.6 fps** in cutscenes and **6.5–6.9 fps** stably through the heavy outdoor/boat scene (`DXGI Dedicated 6.3–6.6 GiB`, `Shared 3.5–3.9 GiB`, **0 TDRs**).
 
@@ -113,6 +116,7 @@ You can also set `VICTORY_GAME_EXE` or `VICTORY_GAME_DIR` once in your shell ins
 | `VICTORY_XESS_FG` | `0` | Experimental strict 1:1 XeSS Frame Generation (`libxess_fg.dll` required). |
 | `VICTORY_VIEW_BYTES` / `VICTORY_HEAP_SYNC` / `VICTORY_VIEW_GUARD` | `1` / `1` / `1` | Core 3D geometry/prop coherence passes (set `0` individually only for A/B bisection). |
 | `VICTORY_SKIP_INTRO` | `0` | `--no-intro` sets `3` (skips up to 3 pre-world Bink startup videos). |
+| `VICTORY_VRAM_CLASS` | detected | `8gb` applies the Arc A580 texture profile and `large` leaves it to `victory.exe` (Arc A770 16 GB). Unset: up to 8704 MiB of detected VRAM counts as `8gb`. |
 
 ---
 

@@ -1,6 +1,6 @@
-# Roadmap & Known Issues — Intel Arc A580 8 GB (Windows 10 + Agility SDK)
+# Roadmap & Known Issues — Intel Arc A580 8 GB & A770 16 GB (Windows + Agility SDK)
 
-**Last updated:** 2026-12-03 (`75aa418` / `arc_a580_20261203_175331.log`)  
+**Last updated:** 2026-12-10 (Arc A770 16 GB adaptation, see [below](#arc-a770-16-gb--what-differs-from-the-a580)); Arc A580 results from 2026-12-03 (`75aa418` / `arc_a580_20261203_175331.log`). Every fps, ms and VRAM figure in this document was measured on the A580.  
 **Full engineering log:** [docs/ARC_A580_PORT_LOG.md](ARC_A580_PORT_LOG.md) · **Shader recovery details:** [docs/ARC_A580_SHADER_PLAN.md](ARC_A580_SHADER_PLAN.md)
 
 ---
@@ -26,11 +26,31 @@
 
 ---
 
+## Arc A770 16 GB — What Differs from the A580
+
+Probed on an **Intel Arc A770 16 GB** (`0x8086:0x56A0`, 16,384 MiB dedicated, driver `32.0.101.9175`, Windows 11) alongside an AMD iGPU; the A770 is DXGI adapter 0, which is the adapter `victory.exe` uses.
+
+**Same as the A580 (generic Alchemist / Xe-HPG, nothing to change):** `DoublePrecisionFloatShaderOps == FALSE`, `WaveLaneCountMin/Max = 8..32`, `AtomicInt64OnTypedResourceSupported == FALSE`, `BarycentricsSupported == FALSE`, resource binding tier 3, and shader-visible view heaps refused above `1,000,000` descriptors (`E_INVALIDARG` at 1,048,576 / 1,500,000 / 2,097,152). So every Priority 2 shader and pipeline item below applies to the A770 unchanged, and so does the same Intel IGC compiler behind `warm-bad.txt`.
+
+**Different (handled):**
+- [x] **16 GB VRAM:** `victory.exe` already switches to its large-card path above 8.5 GiB (`residency::is_8gb_class()`): residency soft/hard ceilings at 88% / 92% of VRAM minus the XeSS reserve, clamped to the DXGI budget minus 256 MiB, no default top-mip drop, larger card buffers and texture floors. `launch_arc_a580.cmd` used to override that with A580 values. It now detects VRAM and applies the 8 GB texture profile (`VICTORY_TEXTURE_BUDGET_MB=3200`, mip drops, `VICTORY_TEXTURE_MAX_DIM=1024`, stencil demotion) only on cards up to 8.5 GiB. `VICTORY_VRAM_CLASS=8gb|large` overrides the detection.
+- [x] **Device ID:** the 1M view-heap cap was tied to `0x56A2` (A580) only; it now applies to every Intel adapter (`Host::caps_view_heaps`).
+- [x] **Test suite on a 16 GB card:** `pool::tests::spares_respects_8gb_cap_and_pressure` failed on GPUs over 8.5 GB (it read the live adapter's VRAM), and `host::allocators` raced `frame::tests` in parallel runs. Both are fixed. All workspace tests, `victory-gpu --lib --features xess -- --test-threads=1`, both Clippy configurations and `cargo xtask policy` pass on the A770. The `igdext` concurrent-query failure listed for `75aa418` does not reproduce here.
+- [x] **Xe-core count (32 vs 24) and L2 (16 MB vs 8 MB):** not used for tuning anywhere in the code; `igdext` only logs the Xe-core count and puts the device ID into the per-PSO cache fingerprint, so the A770 builds its own `.pso` cache.
+
+**Still open on the A770 (needs the game running):**
+- [ ] **First in-game baseline:** cutscene / port / open-world fps, `[60F]` GPU timings, `DXGI Dedicated` / `Shared` and TDR count with `tools/fps-session.py`. No A770 numbers exist yet.
+- [ ] **Large-card texture path in game:** with no `VICTORY_TEXTURE_BUDGET_MB` cap, watch for the cutscene texture blinking that the 3200 MB budget fixed on the A580 (`let_go_idle` starving `room()`), and for `Shared` growth. If it appears, try an explicit, larger budget (for example `VICTORY_TEXTURE_BUDGET_MB=6400`, untested) before falling back to `VICTORY_VRAM_CLASS=8gb`.
+- [ ] **Re-rank the Priority 1 compute hotspots** on 32 Xe-cores / 16 MB L2: the A580's water compute `5dc3b259` and the other kernels below may cost differently.
+- [ ] **Prebuild and IGC quarantine:** run `launch_arc_a580.cmd --prebuild-fast` once on the A770. `warm-bad.txt` lives per machine under `%LOCALAPPDATA%\victory\cache\pipelines`, so a fresh install starts empty and the watchdog re-records any hangs.
+
+---
+
 ## Open Issues & Priority Work (Contributions / PRs Welcome!)
 
 ### Priority 1 — Further Frame Rate Optimization (Outdoor/Boat Scene & Host CPU)
 
-Current live Series S (`launch_arc_a580.cmd` + XeSS Performance, `arc_a580_20261203_175331.log`): **12.0–13.6 fps** (`73–84 ms/frame`) in cutscenes and **6.5–6.9 fps** (`145–154 ms/frame`, `3.5k–3.9k` draws) in the heavy outdoor/boat scene (`0` TDRs). Remaining hotspots to push outdoor >10 fps:
+Current live Series S on the **Arc A580** (`launch_arc_a580.cmd` + XeSS Performance, `arc_a580_20261203_175331.log`; A770 not measured yet): **12.0–13.6 fps** (`73–84 ms/frame`) in cutscenes and **6.5–6.9 fps** (`145–154 ms/frame`, `3.5k–3.9k` draws) in the heavy outdoor/boat scene (`0` TDRs). Remaining hotspots to push outdoor >10 fps:
 
 - [ ] **Optimize remaining heavy compute kernels on DG2:**
   - `5dc3b25986622949` (water compute: up to **`38.5–40.6 ms`** in the heavy boat scene `F#3540`), `915ed81ea580a276` (`6.4–8.3 ms`), `87df99711607dd60` (`6.9 ms`), and `0a5ecfee6b79e13b` (`6.0–20.0 ms`).
@@ -44,7 +64,7 @@ See [docs/ARC_A580_SHADER_PLAN.md](ARC_A580_SHADER_PLAN.md) for exact hashes and
 - [ ] **5 `warm-bad.txt` compute shaders + `CS_ShadowRenderTiled`**: DXIL size/`phi` reduction and SIMD16/8 unlocking so Intel IGC compiles them in `< 5 s`.
 
 ### Priority 3 — Multi-GPU Testing & Ray Tracing / BVH (Future)
-- [ ] **Community Hardware Matrix:** Collect reports on Intel Arc A380 / A750 / A770, Battlemage B570 / B580 (where FP64 / SER / OMM / cache sizes differ), Intel Arc iGPUs (Meteor Lake / Lunar Lake), NVIDIA, and AMD on Windows 10 & 11.
+- [ ] **Community Hardware Matrix:** Collect reports on Intel Arc A380 / A750 / A770 (A770 16 GB: build, tests and capability probe done, in-game pending), Battlemage B570 / B580 (where FP64 / SER / OMM / cache sizes differ), Intel Arc iGPUs (Meteor Lake / Lunar Lake), NVIDIA, and AMD on Windows 10 & 11.
 - [ ] **Ray Tracing / BVH (`VICTORY_BVH_BUILDER=1`):** Re-enable incrementally only after VRAM headroom (`<= 7.2 GB`) and baseline FPS targets are met, maintaining strict Xe-HPG RTU/SLM L1 isolation (no `groupshared` in `RayQuery` kernels, `MaxRecursionDepth = 1`).
 
 ---

@@ -39,6 +39,9 @@ While the upstream forks primarily targeted high-VRAM AMD RDNA3/4 and NVIDIA RTX
 
 Tested on **Intel Arc A580 8 GB (`0x8086:0x56A2`, driver `32.0.101.9175`, ReBAR ON)**, Windows 10 x64 (`10.0.19045`), Agility SDK `1.620.2`, DXC `1.9.2609.5`, Intel XeSS 2 SDK (`--features xess`).
 
+> [!NOTE]
+> **Intel Arc A770 16 GB (`0x8086:0x56A0`):** builds and passes the full test suite. It has the same shader capabilities as the A580, and `launch_arc_a580.cmd` detects its 16 GB and drops the A580's 8 GB texture limits. There are no in-game results on it yet, so every figure below is from the A580. See [Roadmap — Arc A770](docs/ROADMAP.md#arc-a770-16-gb--what-differs-from-the-a580).
+
 ### What Passes Today
 
 | Area | Status | Verified Result |
