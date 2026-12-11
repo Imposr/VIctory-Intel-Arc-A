@@ -141,8 +141,8 @@ game ran Windows out of commit within about 2 minutes of entering 3D.
 - [ ] Page file to 32,768 MB initial / 49,152 MB maximum, then restart Windows (the guide's fix for less than 32 GB RAM)
 - [ ] A/B run with `VICTORY_VRAM_CLASS=8gb` (A580 texture profile) to isolate the large-card profile's effect
 - [ ] Optionally `--prebuild-all` before playing, to compile the full set
-- [ ] Port the MEOWPC fork's mesh-rest fix, which stops `DXGI_ERROR_DEVICE_HUNG` about 2 minutes into the world on DG2 (in progress)
-- [ ] Make the launcher choose the texture profile from system RAM as well as VRAM
+- [x] Port the MEOWPC fork's mesh-rest fix, which stops `DXGI_ERROR_DEVICE_HUNG` about 2 minutes into the world on DG2 (commit `e445e8a`; not yet run in game)
+- [x] Make the launcher choose the texture profile from system RAM as well as VRAM (commit `def7e49`: this PC now gets the 8 GB profile automatically, which also covers the A/B test above)
 - [ ] Install XeSS 2.x (`libxess.dll` + `libxell.dll`) and retest with upscaling on
 
 ## Log files
