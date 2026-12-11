@@ -40,6 +40,8 @@ pub mod frame;
 #[cfg(windows)]
 pub mod heapfeed;
 #[cfg(windows)]
+mod hostmem;
+#[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod formatviews;

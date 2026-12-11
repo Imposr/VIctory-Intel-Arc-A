@@ -801,6 +801,36 @@ fn emit_report(
         reaper_bytes >> 20
     );
 
+    // System memory of this process (`hostmem`): sizes only, no addresses,
+    // names or paths.
+    let (private_commit, working_set) = crate::hostmem::process();
+    let kinds = crate::hostmem::committed();
+    let (budget_gpu, budget_std) = crate::console::current().title_memory();
+    let _ = writeln!(out);
+    let _ = writeln!(out, "[HOST RAM (this process)]");
+    let _ = writeln!(
+        out,
+        "  Private commit: {} MiB | Working set: {} MiB | Title budget: {} MiB",
+        private_commit >> 20,
+        working_set >> 20,
+        (budget_gpu + budget_std) >> 20,
+    );
+    let _ = writeln!(
+        out,
+        "  Committed by kind: mapped (title memory) {} MiB | private (layer + driver) {} MiB | image (code) {} MiB | {} regions",
+        kinds.mapped >> 20,
+        kinds.private >> 20,
+        kinds.image >> 20,
+        kinds.regions,
+    );
+    let _ = write!(
+        out,
+        "  Layer copies: texture staging {} MiB | shadow snapshot pool {} MiB | GPU-shared (DXGI) {} MiB",
+        crate::texture::live_staging_bytes() >> 20,
+        crate::shadow::snapshot_pool_bytes() >> 20,
+        shared_u >> 20,
+    );
+
     tracing::info!(target: "victory_gpu::profiler", "\n{out}");
 }
 
