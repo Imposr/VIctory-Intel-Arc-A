@@ -98,21 +98,36 @@ if not defined VICTORY_XESS_FG               set "VICTORY_XESS_FG=0"
 if not defined VICTORY_GPU_PROF              set "VICTORY_GPU_PROF=auto"
 
 :: --- Card & VRAM class: 8 GB (Arc A580) vs larger cards (Arc A770 16 GB) ---
-:: scripts\detect_arc_vram.ps1 reads the Intel adapter's dedicated VRAM. Cards up to
-:: 8.5 GiB (8704 MiB, the same line victory.exe draws) get the 8 GB texture profile
-:: below; larger cards leave those settings to victory.exe's own large-card defaults.
-:: Override with VICTORY_VRAM_CLASS=8gb or VICTORY_VRAM_CLASS=large. If the VRAM
-:: cannot be read, the 8 GB profile is kept (the behaviour before detection).
+:: scripts\detect_arc_vram.ps1 reads the Intel adapter's dedicated VRAM and the PC's RAM.
+:: Cards up to 8.5 GiB (8704 MiB, the same line victory.exe draws) get the 8 GB texture
+:: profile below. Larger cards leave those settings to victory.exe's large-card defaults,
+:: but only with 30 GiB (30720 MiB) of system RAM or more: those defaults stage
+:: full-resolution textures in system memory, and a 16 GB A770 on a 24 GB PC ran out of
+:: commit within 2 minutes of the world (build_test_log.md). Override with
+:: VICTORY_VRAM_CLASS=8gb or VICTORY_VRAM_CLASS=large. If the VRAM cannot be read, the 8 GB
+:: profile is kept (the behaviour before detection).
 set "VICTORY_CARD_NAME=Intel Arc (VRAM not detected)"
 set "VICTORY_CARD_VRAM_MB=0"
-for /f "usebackq tokens=1,2,* delims=;" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\detect_arc_vram.ps1" 2^>nul`) do (
+set "VICTORY_CARD_RAM_MB=0"
+for /f "usebackq tokens=1,2,3,* delims=;" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\detect_arc_vram.ps1" 2^>nul`) do (
     if "%%A"=="VRAM" (
         set "VICTORY_CARD_VRAM_MB=%%B"
-        set "VICTORY_CARD_NAME=%%C"
+        set "VICTORY_CARD_RAM_MB=%%C"
+        set "VICTORY_CARD_NAME=%%D"
     )
 )
+set "VICTORY_VRAM_CLASS_WHY=set by VICTORY_VRAM_CLASS"
 if not defined VICTORY_VRAM_CLASS (
-    if %VICTORY_CARD_VRAM_MB% GTR 8704 (set "VICTORY_VRAM_CLASS=large") else (set "VICTORY_VRAM_CLASS=8gb")
+    set "VICTORY_VRAM_CLASS=8gb"
+    set "VICTORY_VRAM_CLASS_WHY=card up to 8.5 GiB or VRAM not detected"
+    if %VICTORY_CARD_VRAM_MB% GTR 8704 (
+        if %VICTORY_CARD_RAM_MB% GEQ 30720 (
+            set "VICTORY_VRAM_CLASS=large"
+            set "VICTORY_VRAM_CLASS_WHY=card over 8.5 GiB, 30+ GiB RAM"
+        ) else (
+            set "VICTORY_VRAM_CLASS_WHY=card over 8.5 GiB but under 30 GiB RAM"
+        )
+    )
 )
 if /i not "%VICTORY_VRAM_CLASS%"=="large" set "VICTORY_VRAM_CLASS=8gb"
 
@@ -298,7 +313,7 @@ set "LOG_FILE=%VICTORY_LOG_DIR%\arc_a580_%RUN_STAMP%.log"
 
 echo ============================================================================
 echo [Arc] Binary:      %VICTORY_EXE%
-echo [Arc] Card:        %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%)
+echo [Arc] Card:        %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, RAM %VICTORY_CARD_RAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%: %VICTORY_VRAM_CLASS_WHY%)
 echo [Arc] Game:        %GAME_EXE% (--console %VICTORY_CONSOLE%)
 echo [Arc] Agility SDK: %VICTORY_D3D12_SDK_PATH%
 echo [Arc] DXC:         %VICTORY_DXC_DIR%
@@ -366,7 +381,7 @@ set /a PREBUILD_MAX_ATTEMPTS=10
 
 echo ============================================================================
 echo [Arc PREBUILD] Binary:    %VICTORY_EXE%
-echo [Arc PREBUILD] Card:      %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%)
+echo [Arc PREBUILD] Card:      %VICTORY_CARD_NAME% (%VICTORY_CARD_VRAM_MB% MiB, RAM %VICTORY_CARD_RAM_MB% MiB, VRAM class %VICTORY_VRAM_CLASS%: %VICTORY_VRAM_CLASS_WHY%)
 echo [Arc PREBUILD] Target:    %SHADERS_TARGET% (shards=%VICTORY_PREBUILD_SHARDS%, jobs/shard=%VICTORY_PREBUILD_JOBS%, early_only=%PREBUILD_EARLY_ONLY%, timeout=%VICTORY_PREBUILD_TIMEOUT_S%s)
 echo [Arc PREBUILD] ShaderCfg: wave=%VICTORY_WAVE_SIZE_MODE%, group_sync=%VICTORY_GROUP_SYNC%, helper_own=%VICTORY_HELPER_OWN%, stride_cbv=%VICTORY_STRIDE_CBV%, opt=%VICTORY_SHADER_OPT%
 echo [Arc PREBUILD] Cache:     cached_blob=%VICTORY_INTEL_CACHED_BLOB%/%VICTORY_INTEL_BLOB_STAGE2%
