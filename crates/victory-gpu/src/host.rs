@@ -1259,11 +1259,24 @@ fn create() -> windows::core::Result<Host> {
                 None,
                 None,
             );
-            tracing::info!(
-                ok = set.is_ok(),
-                auto_intel = bg_env.is_none(),
-                "the host's background shader work is switched off (VICTORY_D3D12_BACKGROUND=0)"
-            );
+            match &set {
+                Ok(()) => tracing::info!(
+                    ok = true,
+                    auto_intel = bg_env.is_none(),
+                    "the host's background shader work is switched off (VICTORY_D3D12_BACKGROUND=0)"
+                ),
+                // Windows takes this only with Developer Mode on. Refused, the
+                // runtime's background threads keep recompiling shaders: on an
+                // A770 with a 6-core Ryzen they took 4.3 of its 12 threads all
+                // through the world (2026-12-12).
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    auto_intel = bg_env.is_none(),
+                    "the host's background shader work could NOT be switched off: Windows allows it only \
+                     with Developer Mode on (Settings > System > For developers). Until then D3D12's \
+                     background threads keep recompiling shaders on several CPU cores"
+                ),
+            }
         }
         // Defensively probe native `D3D12_HEAP_TYPE_GPU_UPLOAD` (OPTIONS16):
         // unsupported on Windows 10 WDDM kernel, where Intel Arc uses `igdext64.dll`.
