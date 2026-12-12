@@ -197,6 +197,22 @@ Started by AmericasLauncher, which runs `victory.exe` directly: Series X mode, s
 - **Why it was slow:** with VRAM full, each GPU allocation took 50–75 ms (one frame spent 2.4 s getting scratch buffers and 1.2 s uploading 1.4 MB of textures).
 - **Fix:** `victory.exe` now applies the launcher's settings itself when started without it, including the RAM-aware 8 GB texture profile and Series S, so AmericasLauncher runs match `PLAY.cmd` runs (4–6 fps in the world in run 2's steadier stretch). Not yet measured in game.
 
+## Runs 4-9 (2026-12-12, PLAY.cmd, the release exe with XeSS)
+
+Measured in the world with a virtual pad driving the menus. Medians of the 60-frame profiles after the first minute.
+
+| Setup | World fps (median / 10th pct) | GPU ms (sampled) | CPU busy |
+|---|---|---|---|
+| XeSS Performance, Developer Mode off | 6.9 / 2.6 | 96 | 89% |
+| XeSS Ultra Performance (639x359), Developer Mode off | 8.4 / 0.6 | 28 | 89% |
+| XeSS Performance, **Developer Mode on** | **7.8 / 5.2** | 146 | 43% |
+| XeSS Ultra Performance, Developer Mode on | 8.3 / 5.8 | 70 | 41% |
+
+- **Black window:** a release exe built without `--features xess` refuses the title's upscaler (`intercepted=false`) and shows black; rebuilt with XeSS it renders again (`backend="xess-sr"`).
+- **D3D12 background shader work:** `SetBackgroundProcessingMode` is refused unless Windows Developer Mode is on. With it off, six `D3D12Core.dll` threads used 4.3 of the Ryzen 5 7600X's 12 threads all through the world. With Developer Mode on they are gone and the CPU is 43% busy; the slow frames got much steadier (`c83bfc9` now warns when the call is refused).
+- **GPU-shared memory (`f059353`):** 3.5 of 4.0 GB is the layer's copies of title buffers. `VICTORY_WINDOW_KB=1024` cut it only 5% and ran slower, so the 4 MiB default stays.
+- **What limits it now:** neither the CPU (busiest title thread 66%) nor the GPU alone; a frame is about 120 ms with the title's work and the card's work mostly taking turns rather than overlapping. 30 fps needs that overlap and a 3-4x cut in GPU time per frame.
+
 ## Log files
 
 All under `%LOCALAPPDATA%\victory\logs\`:
