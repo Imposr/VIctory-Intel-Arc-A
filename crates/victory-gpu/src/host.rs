@@ -3591,6 +3591,11 @@ static UPLOAD_POOL: Mutex<UploadPool> = Mutex::new(UploadPool {
     bytes: 0,
 });
 
+/// Bytes of upload buffers kept in [`UPLOAD_POOL`] for reuse.
+pub(crate) fn upload_pool_bytes() -> u64 {
+    UPLOAD_POOL.lock().unwrap_or_else(|e| e.into_inner()).bytes
+}
+
 fn upload_pool_budget_for(
     on: bool,
     critical_commit: bool,
@@ -11691,6 +11696,13 @@ fn for_pieces(start: usize, len: usize, step: usize, mut f: impl FnMut(usize, us
         f(at, next - at);
         at = next;
     }
+}
+
+/// The PC memory a [`Host::shared_buffer`] of `size` bytes takes: its
+/// width (`size`, at least 512, on 512) on the 64 KiB a committed
+/// resource is placed on.
+pub(crate) fn shared_bytes(size: u64) -> u64 {
+    size.max(512).next_multiple_of(512).next_multiple_of(64 << 10)
 }
 
 impl Host {

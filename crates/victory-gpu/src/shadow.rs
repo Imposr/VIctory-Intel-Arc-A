@@ -103,6 +103,10 @@ pub(crate) struct Shadow {
     fed: bool,
     /// Backing heap for `Shadow::on_element` placed buffer grids (0 extra VRAM).
     lines: Option<Lines>,
+    /// Bytes of the PC's memory the card reads this copy from
+    /// (`Host::shared_buffer`), counted in [`SYSTEM_COPIES`]: 0 for a copy
+    /// in the card's memory or in place.
+    system_bytes: u64,
 }
 
 struct Lines {
@@ -1606,8 +1610,22 @@ mod merge_tests {
 /// snapshot still holds) and the bytes of title memory they copy.
 static LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+/// Host copies alive whose buffers are in the PC's memory (made by
+/// `Host::shared_buffer`; with a card copy, its CPU side), and those
+/// buffers' bytes: what of DXGI's shared use is title-buffer copies.
+static SYSTEM_COPIES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// `(copies, bytes)` of [`SYSTEM_COPIES`].
+pub(crate) fn system_copies() -> (u64, u64) {
+    (SYSTEM_COPIES[0].load(Ordering::Relaxed), SYSTEM_COPIES[1].load(Ordering::Relaxed))
+}
+
 impl Drop for Shadow {
     fn drop(&mut self) {
+        if self.system_bytes > 0 {
+            SYSTEM_COPIES[0].fetch_sub(1, Ordering::Relaxed);
+            SYSTEM_COPIES[1].fetch_sub(self.system_bytes, Ordering::Relaxed);
+        }
         if self.place.is_some() {
             // Never counted with the copies (`Shadow::placed`).
             crate::inplace::gone(self.window, self.len);
@@ -2082,7 +2100,17 @@ impl Shadow {
             owned,
             fed: false,
             lines: None,
+            system_bytes: 0,
         }
+    }
+
+    /// The copy's buffer is `bytes` of the PC's memory made by
+    /// `Host::shared_buffer`: counted in [`SYSTEM_COPIES`] until it drops.
+    fn in_system_memory(mut self, bytes: u64) -> Self {
+        SYSTEM_COPIES[0].fetch_add(1, Ordering::Relaxed);
+        SYSTEM_COPIES[1].fetch_add(bytes, Ordering::Relaxed);
+        self.system_bytes = bytes;
+        self
     }
 
     /// `[address, address + len)` cut to the buffer, as offsets in the copy.
@@ -3847,6 +3875,43 @@ fn buffers() -> std::sync::MutexGuard<'static, BTreeMap<(u64, usize), Entry>> {
     BUFFERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// For the memory line: title-buffer copies in the PC's memory that only
+/// the table holds (no list, slot or pass), with no shader writes pending
+/// and no card side, by how long nothing asked for them: `[copies, bytes]`
+/// idle 10 s and 30 frames, then idle 60 s and 120 frames; then the copies
+/// something still holds, and their bytes.
+pub(crate) fn buffer_copy_idle() -> [u64; 6] {
+    let mut out = [0u64; 6];
+    let map = buffers();
+    let mut seen = std::collections::HashSet::new();
+    for entry in map.values() {
+        let Some(s) = entry.shadow.as_ref() else { continue };
+        if s.system_bytes == 0 || !seen.insert(Arc::as_ptr(s) as usize) {
+            continue;
+        }
+        let free = Arc::strong_count(s) == 1
+            && crate::host::references(&s.buffer) == 1
+            && s.card.is_none()
+            && !s.has_pending.load(Ordering::Acquire)
+            && !s.has_card_owned.load(Ordering::Acquire);
+        if !free {
+            out[4] += 1;
+            out[5] += s.system_bytes;
+            continue;
+        }
+        let used = s.used.load(Ordering::Relaxed);
+        if crate::host::long_ago(used, 10_000, 30) {
+            out[0] += 1;
+            out[1] += s.system_bytes;
+        }
+        if crate::host::long_ago(used, 60_000, 120) {
+            out[2] += 1;
+            out[3] += s.system_bytes;
+        }
+    }
+    out
+}
+
 /// A title buffer exists at `start` (`len` bytes).
 pub(crate) fn register(resource: usize, start: u64, len: u64) {
     buffers().insert(
@@ -3992,11 +4057,12 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
                 || *used + LATELY > now
         });
     }
-    let (buffer, data) = host()?.shared_buffer(len.next_multiple_of(256))?;
+    let made = len.next_multiple_of(256);
+    let (buffer, data) = host()?.shared_buffer(made)?;
     crate::host::name(&buffer, || format!("title view {address:#x}+{len:#x}"));
     // SAFETY: a live buffer.
     let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-    let shadow = Arc::new(Shadow::new(buffer, data, gpu, address, len));
+    let shadow = Arc::new(Shadow::new(buffer, data, gpu, address, len).in_system_memory(crate::host::shared_bytes(made)));
     map.insert((address, len), (shadow.clone(), now));
     EXACT_STATS[1].fetch_add(1, Ordering::Relaxed);
     OWN_MADE.fetch_add(1, Ordering::Relaxed);
@@ -4174,7 +4240,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
                 "buffer copied to the host"
             );
         }
-        let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
+        let mut shadow = Shadow::new(buffer, data, gpu, key.0, len).in_system_memory(crate::host::shared_bytes(size));
         shadow.card = card;
         let shadow = Arc::new(shadow);
         if shadow.card.is_some() {
@@ -4391,7 +4457,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         len,
         "loose memory copied to the host"
     );
-    let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    let mut shadow = Shadow::new(buffer, data, gpu, start, len).in_system_memory(crate::host::shared_bytes(len));
     shadow.window = true;
     shadow.card = card;
     let shadow = Arc::new(shadow);
@@ -4587,6 +4653,7 @@ mod window_tests {
             owned: false,
             fed: false,
             lines: None,
+            system_bytes: 0,
         })
     }
 

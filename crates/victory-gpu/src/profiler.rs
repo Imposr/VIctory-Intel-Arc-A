@@ -837,12 +837,44 @@ fn emit_report(
         kinds.mapped >> 20,
         kinds.regions,
     );
-    let _ = write!(
+    let _ = writeln!(
         out,
         "  Layer copies: texture staging {} MiB | shadow snapshot pool {} MiB | GPU-shared (DXGI) {} MiB",
         crate::texture::live_staging_bytes() >> 20,
         crate::shadow::snapshot_pool_bytes() >> 20,
         shared_u >> 20,
+    );
+    // What of the GPU-shared use is ours, by kind (64 KiB per buffer, as
+    // the driver places them).
+    let (copies, copy_bytes) = crate::shadow::system_copies();
+    let scratch = crate::host::ALIVE[2].load(std::sync::atomic::Ordering::Relaxed);
+    let scratch_kept = crate::host::ALIVE[4].load(std::sync::atomic::Ordering::Relaxed);
+    let held = crate::host::ALIVE[7].load(std::sync::atomic::Ordering::Relaxed);
+    let pooled = crate::host::upload_pool_bytes();
+    let staging = crate::texture::live_staging_bytes();
+    let ours = copy_bytes + scratch + held + pooled + staging;
+    let _ = write!(
+        out,
+        "  GPU-shared by kind: title-buffer copies {copies} = {} MiB | list scratch {} MiB (kept {} MiB) | list uploads {} MiB | upload pool {} MiB | texture staging {} MiB | counted {} MiB, other {} MiB",
+        copy_bytes >> 20,
+        scratch >> 20,
+        scratch_kept >> 20,
+        held >> 20,
+        pooled >> 20,
+        staging >> 20,
+        ours >> 20,
+        shared_u.saturating_sub(ours) >> 20,
+    );
+    let idle = crate::shadow::buffer_copy_idle();
+    let _ = write!(
+        out,
+        "\n  Title-buffer copies only the table holds, idle 10 s: {} = {} MiB | idle 60 s: {} = {} MiB | held by lists, slots or passes: {} = {} MiB",
+        idle[0],
+        idle[1] >> 20,
+        idle[2],
+        idle[3] >> 20,
+        idle[4],
+        idle[5] >> 20,
     );
 
     tracing::info!(target: "victory_gpu::profiler", "\n{out}");
