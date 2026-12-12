@@ -52,6 +52,8 @@ mod indirect;
 #[cfg(windows)]
 mod inplace;
 #[cfg(windows)]
+pub mod hostcard;
+#[cfg(windows)]
 mod kept;
 #[cfg(windows)]
 mod mesh_rest;

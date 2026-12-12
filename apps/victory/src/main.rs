@@ -4,6 +4,8 @@
 //! the user's cache directory (outside the repository).
 
 #[cfg(windows)]
+mod arc_profile;
+#[cfg(windows)]
 mod bink;
 mod census;
 #[cfg(windows)]
@@ -122,9 +124,11 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
-        /// The console model the title sees (device type, memory).
-        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
-        console: Console,
+        /// The console model the title sees (device type, memory). Without
+        /// it, `VICTORY_CONSOLE` (which the Arc launcher's settings make
+        /// `series-s`), else Series X.
+        #[arg(long, value_enum)]
+        console: Option<Console>,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -146,8 +150,21 @@ enum Console {
     SeriesS,
 }
 
+/// `--console`, else `VICTORY_CONSOLE`, else Series X.
+fn console_or_env(console: Option<Console>) -> Console {
+    console
+        .or_else(|| std::env::var("VICTORY_CONSOLE").ok().and_then(|v| Console::from_str(v.trim(), true).ok()))
+        .unwrap_or(Console::SeriesX)
+}
+
 fn main() -> Result<()> {
+    // First: it sets environment variables, which must happen before any
+    // other thread starts and before logging reads `VICTORY_LOG`.
+    #[cfg(windows)]
+    let arc = arc_profile::apply();
     victory_core::logging::init("info");
+    #[cfg(windows)]
+    arc_profile::log(&arc);
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
@@ -205,7 +222,7 @@ fn main() -> Result<()> {
             execute,
             console,
             title_args: _,
-        } => run::run(&exe, unimplemented, strict, execute, console),
+        } => run::run(&exe, unimplemented, strict, execute, console_or_env(console)),
         Command::Config => show_config(),
     }
 }

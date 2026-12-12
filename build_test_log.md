@@ -181,9 +181,26 @@ What changed since run 1:
 - [ ] A longer run (15+ min) to confirm no `DEVICE_HUNG`, which is what mesh rest prevents
 - [ ] Measure with `tools/fps-session.py` once the session is steady
 
+## Run 3 (2026-12-12, AmericasLauncher "arc" runner, build `10da374`)
+
+Started by AmericasLauncher, which runs `victory.exe` directly: Series X mode, system D3D12, no XeSS, and none of the launcher's settings, so full-size textures.
+
+| | |
+|---|---|
+| Card | A770 detected (`is_8gb_class=false`, residency soft 14,307 MiB) |
+| Menus | 30 fps |
+| World | 0.1–1.7 fps; the card about 4% busy |
+| VRAM | 12.5 of 14.7 GB dedicated, plus 4.1 GB shared |
+| Errors | 0 errors, 0 hangs, 144 minor warnings; closed normally |
+
+- **No memory leak.** Private commit rose from 6 to 25.5 GB, but Windows charges a process's commit for its VRAM: a probe on this A770 showed 4 GiB of textures adds 4.1 GB of private commit and nothing to the working set. At the end: 12.5 GB VRAM + 4.1 GB shared + 7.1 GB title pages + about 1.5 GB the rest. The working set peaked near 10 GB. The `[HOST RAM]` report now splits the VRAM charge out (`fa3291e`).
+- **Why it was slow:** with VRAM full, each GPU allocation took 50–75 ms (one frame spent 2.4 s getting scratch buffers and 1.2 s uploading 1.4 MB of textures).
+- **Fix:** `victory.exe` now applies the launcher's settings itself when started without it, including the RAM-aware 8 GB texture profile and Series S, so AmericasLauncher runs match `PLAY.cmd` runs (4–6 fps in the world in run 2's steadier stretch). Not yet measured in game.
+
 ## Log files
 
 All under `%LOCALAPPDATA%\victory\logs\`:
 - `arc_a580_20261211_002408.log`: in-game run (UTF-16)
+- `%LOCALAPPDATA%\AmericasLauncher\logs\game.log`: run 3 (overwritten by the next AmericasLauncher run)
 - `arc_a580_prebuild_20261210_235415_s0..s3.out.log` and `…_235435_s0..s3.out.log`: pre-builds
 - `arc_a580_prebuild_20261210_235000_*`: stopped pre-build (wrong runtime)
