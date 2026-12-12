@@ -48,6 +48,21 @@ fn sub(counter: &AtomicU64, bytes: u64) {
     let _ = counter.fetch_update(Relaxed, Relaxed, |v| Some(v.saturating_sub(bytes)));
 }
 
+/// Splits this process's private commit into the part Windows charges for
+/// the card's own memory and the rest.
+///
+/// Windows charges a process's commit for every video-memory allocation it
+/// makes, so it has somewhere to evict it to: on an A770, 4 GiB of
+/// default-heap textures adds 4 GiB to private commit and nothing to the
+/// working set. That part takes page-file room, not RAM. Returns
+/// `(charged for card memory, the rest)`; the rest holds the layer, the
+/// driver, the title's direct allocations and GPU-shared memory, all of
+/// which live in RAM or the page file.
+pub(crate) fn split_private_commit(private_commit: u64, card_local_used: u64) -> (u64, u64) {
+    let card = card_local_used.min(private_commit);
+    (card, private_commit - card)
+}
+
 /// `(asked for, committed)` bytes of the title's physical pages.
 pub(crate) fn title_pages() -> (u64, u64) {
     (TITLE_RESERVED.load(Relaxed), TITLE_COMMITTED.load(Relaxed))
@@ -146,6 +161,16 @@ pub(crate) fn process() -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_commit_is_split_into_card_memory_and_the_rest() {
+        // The 07:24 A770 run: 25483 MiB private, 12551 MiB of it VRAM.
+        assert_eq!(split_private_commit(25483 << 20, 12551 << 20), (12551 << 20, 12932 << 20));
+        // More card memory than private commit (another process's share, a
+        // stale DXGI figure) never goes below zero.
+        assert_eq!(split_private_commit(1 << 20, 2 << 20), (1 << 20, 0));
+        assert_eq!(split_private_commit(0, 0), (0, 0));
+    }
 
     #[test]
     fn regions_are_summed_by_kind_and_only_when_committed() {

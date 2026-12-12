@@ -816,6 +816,13 @@ fn emit_report(
         working_set >> 20,
         (budget_gpu + budget_std) >> 20,
     );
+    let (card_charged, rest_commit) = crate::hostmem::split_private_commit(private_commit, local_u);
+    let _ = writeln!(
+        out,
+        "  Of the private commit: {} MiB is Windows' charge for our VRAM (page-file room, no RAM) | {} MiB the rest (RAM or page file)",
+        card_charged >> 20,
+        rest_commit >> 20,
+    );
     let _ = writeln!(
         out,
         "  Title physical pages: {} MiB committed of {} MiB asked for (each page counted once)",
