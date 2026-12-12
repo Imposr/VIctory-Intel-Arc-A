@@ -211,6 +211,7 @@ Measured in the world with a virtual pad driving the menus. Medians of the 60-fr
 - **Black window:** a release exe built without `--features xess` refuses the title's upscaler (`intercepted=false`) and shows black; rebuilt with XeSS it renders again (`backend="xess-sr"`).
 - **D3D12 background shader work:** `SetBackgroundProcessingMode` is refused unless Windows Developer Mode is on. With it off, six `D3D12Core.dll` threads used 4.3 of the Ryzen 5 7600X's 12 threads all through the world. With Developer Mode on they are gone and the CPU is 43% busy; the slow frames got much steadier (`c83bfc9` now warns when the call is refused).
 - **GPU-shared memory (`f059353`):** 3.5 of 4.0 GB is the layer's copies of title buffers. `VICTORY_WINDOW_KB=1024` cut it only 5% and ran slower, so the 4 MiB default stays.
+- **XeSS Frame Generation (`VICTORY_XESS_FG=1`):** crashed both times before the menu: after 33 s with a null write in the title (`victory-image+0x2215c35`), then after 2 s with an invalid read in the layer (`victory.exe+0x70f196`). Not usable as it stands; at about 8 real fps it would also add a lot of input lag (Intel advises 30+ real fps for frame generation).
 - **What limits it now:** neither the CPU (busiest title thread 66%) nor the GPU alone; a frame is about 120 ms with the title's work and the card's work mostly taking turns rather than overlapping. 30 fps needs that overlap and a 3-4x cut in GPU time per frame.
 
 ## Log files
