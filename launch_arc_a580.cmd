@@ -234,6 +234,10 @@ if not defined VICTORY_READONLY_REFRESH       set "VICTORY_READONLY_REFRESH=1"
 if not defined VICTORY_SEND_OWN_REUSE         set "VICTORY_SEND_OWN_REUSE=0"
 if not defined VICTORY_ALIAS_POOL_OWNED       set "VICTORY_ALIAS_POOL_OWNED=1"
 if not defined VICTORY_SHARED_PRELUDES        set "VICTORY_SHARED_PRELUDES=1"
+:: In place, stage 1 (2026-12-12): windows over private title memory committed whole are read
+:: in place instead of copied: ~300 MB less GPU-shared memory, steadier frames (10th pct 6.9 vs 5.2).
+:: VICTORY_POOL_COMMIT (view memory) stays off: it pinned the whole 4 GB pool in RAM.
+if not defined VICTORY_INPLACE                set "VICTORY_INPLACE=1"
 :: POOL_HEAP=0 under subrender (async compute off): eliminates water aliasing & ~114 global aliasing barriers/f (+1.15 fps)
 if not defined VICTORY_POOL_HEAP              set "VICTORY_POOL_HEAP=0"
 if not defined VICTORY_WATER_PATCH            set "VICTORY_WATER_PATCH=1"
