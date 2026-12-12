@@ -103,6 +103,16 @@ fn most() -> u64 {
 /// because of [`most`]; and what was let go because its memory changed.
 static STATS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
+/// Of what [`place_for`] gave, since the start: placed over view memory in
+/// a committed section of physical pages ([`place_section`]).
+static FROM_SECTIONS: AtomicU64 = AtomicU64::new(0);
+
+/// A heap opened on each committed section of physical pages that a window
+/// was placed in, by the section's handle: opened once, kept while the
+/// section lives ([`title_memory_section_gone`]; buffers placed in it keep
+/// the heap, and the heap the section, after that).
+static SECTION_HEAPS: std::sync::Mutex<BTreeMap<usize, ID3D12Heap>> = std::sync::Mutex::new(BTreeMap::new());
+
 /// A buffer placed over title memory, and its heap.
 pub(crate) struct Placed {
     pub(crate) buffer: ID3D12Resource,
@@ -130,25 +140,90 @@ pub(crate) fn place_part(device: &ID3D12Device, start: u64, len: u64) -> Result<
     Ok(Placed { buffer, heap, gpu, bias: start - at })
 }
 
+/// Of view memory `[at, at + len)`: the section the views over it show and
+/// the offset of `at` in it, when every view there shows that one section
+/// in one straight run from that offset (pages no view holds yet may lie
+/// between: the title reads none there), a view holds the first byte, and
+/// the section was made committed and holds the whole run.
+fn run_in(views: &BTreeMap<usize, (usize, usize, u64)>, sections: &[(usize, u64, bool)], at: usize, len: usize) -> Option<(usize, u64)> {
+    let end = at.checked_add(len.max(1))?;
+    let (&base, &(_, section, offset)) = views.range(..=at).next_back().filter(|(base, view)| **base + view.0 > at)?;
+    let first = offset + (at - base) as u64;
+    for (&b, &(_, s, o)) in views.range(at + 1..end) {
+        if s != section || o != first + (b - at) as u64 {
+            return None;
+        }
+    }
+    let &(_, bytes, committed) = sections.iter().find(|s| s.0 == section)?;
+    (committed && first.checked_add(len as u64)? <= bytes).then_some((section, first))
+}
+
+/// Places one buffer over title memory `[start, start + len)` in a heap
+/// opened on the committed section its views show ([`run_in`]), so shaders
+/// read and write the title's physical pages themselves. `Err` with nothing
+/// if the views are not one run of a committed section, with the host's
+/// error if it refused. The views' lock is held while the section's handle
+/// is used: the runtime forgets a section ([`title_memory_section_gone`])
+/// before it closes the handle.
+///
+/// A heap is the whole section, and making it resident makes all of it
+/// resident: with the title's 3,977 MB section that cost more RAM than the
+/// copies it saved (see `VICTORY_POOL_COMMIT` in the runtime's `xmem`).
+fn place_section(device: &ID3D12Device, start: u64, len: u64) -> Result<Placed, Option<windows::core::Error>> {
+    let at = start & !(K64 as u64 - 1);
+    let bytes = (start + len.max(1)).next_multiple_of(K64 as u64) - at;
+    let (heap, offset) = {
+        let v = views();
+        let (section, offset) = run_in(&v.views, &v.sections, at as usize, bytes as usize).ok_or(None)?;
+        if offset % K64 as u64 != 0 {
+            return Err(None);
+        }
+        let mut heaps = SECTION_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let heap = match heaps.get(&section) {
+            Some(heap) => heap.clone(),
+            None => {
+                let heap = open(device, From::Section(section)).map_err(Some)?;
+                heaps.insert(section, heap.clone());
+                heap
+            }
+        };
+        (heap, offset)
+    };
+    let buffer = place(device, &heap, offset, bytes).map_err(Some)?;
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() } + (start - at);
+    Ok(Placed { buffer, heap, gpu, bias: start - at })
+}
+
+/// The runtime let a section of physical pages go: it is not opened again
+/// (heaps opened on it already stay while buffers placed in them do).
+pub fn title_memory_section_gone(section: usize) {
+    views_mut().sections.retain(|s| s.0 != section);
+    SECTION_HEAPS.lock().unwrap_or_else(|e| e.into_inner()).remove(&section);
+}
+
 /// Title memory `[start, start + len)` in place, for a window outside
 /// buffers or a title buffer, if [`level`] asks for it and the memory can
-/// be opened; `None` leaves the caller to make a copy, as before.
+/// be opened; `None` leaves the caller to make a copy, as before. View
+/// memory is placed in its section when that was made committed
+/// (`VICTORY_POOL_COMMIT=1` in the runtime), else turned down.
 pub(crate) fn place_for(start: u64, len: u64, window: bool) -> Option<Placed> {
     if level() < if window { 1 } else { 2 } {
         return None;
     }
     // View memory: known from the runtime without asking Windows.
-    if cover(start as usize, len as usize) != Cover::None {
-        STATS[4].fetch_add(1, Ordering::Relaxed);
-        return None;
-    }
+    let view = cover(start as usize, len as usize) != Cover::None;
     if STATS[1].load(Ordering::Relaxed) + STATS[3].load(Ordering::Relaxed) + len > most() {
         STATS[6].fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let host = crate::host::host()?;
-    match place_part(&host.device, start, len) {
+    let made = if view { place_section(&host.device, start, len) } else { place_part(&host.device, start, len) };
+    match made {
         Ok(placed) => {
+            if view {
+                FROM_SECTIONS.fetch_add(1, Ordering::Relaxed);
+            }
             let at = if window { 0 } else { 2 };
             STATS[at].fetch_add(1, Ordering::Relaxed);
             STATS[at + 1].fetch_add(len, Ordering::Relaxed);
@@ -199,7 +274,7 @@ fn say() {
     let s: Vec<u64> = STATS.iter().map(|s| s.load(Ordering::Relaxed)).collect();
     tracing::info!(
         "title memory in place: {} windows {} MB, {} title buffers {} MB (no copy, no refresh, no copy-back); turned down: {} view memory or not private memory committed whole, \
-         {} refused by the host, {} over VICTORY_INPLACE_MB; {} let go because their memory changed",
+         {} refused by the host, {} over VICTORY_INPLACE_MB; {} let go because their memory changed; {} placed in pool sections since the start",
         s[0],
         s[1] >> 20,
         s[2],
@@ -207,7 +282,8 @@ fn say() {
         s[4],
         s[5],
         s[6],
-        s[7]
+        s[7],
+        FROM_SECTIONS.load(Ordering::Relaxed)
     );
 }
 
@@ -1212,6 +1288,49 @@ pub(crate) fn tick() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Views by address: (bytes, section, offset).
+    fn views_of(list: &[(usize, usize, usize, u64)]) -> BTreeMap<usize, (usize, usize, u64)> {
+        list.iter().map(|&(at, bytes, section, offset)| (at, (bytes, section, offset))).collect()
+    }
+
+    #[test]
+    fn a_window_over_one_run_of_a_committed_section_is_placed_at_its_offset() {
+        const M: usize = 1 << 20;
+        let sections = [(7usize, 64 * M as u64, true), (8, 64 * M as u64, false)];
+        // Two views, back to back, one straight run of section 7 from 8 MiB.
+        let v = views_of(&[(0x1000_0000, 2 * M, 7, 8 * M as u64), (0x1000_0000 + 2 * M, 2 * M, 7, 10 * M as u64)]);
+        assert_eq!(run_in(&v, &sections, 0x1000_0000, 4 * M), Some((7, 8 * M as u64)));
+        // From inside the first view: the offset moves with it.
+        assert_eq!(run_in(&v, &sections, 0x1000_0000 + K64, M), Some((7, 8 * M as u64 + K64 as u64)));
+        // A hole between views of the same run is taken.
+        let holed = views_of(&[(0x2000_0000, M, 7, 0), (0x2000_0000 + 3 * M, M, 7, 3 * M as u64)]);
+        assert_eq!(run_in(&holed, &sections, 0x2000_0000, 4 * M), Some((7, 0)));
+    }
+
+    #[test]
+    fn views_out_of_line_reserved_sections_and_runs_past_the_end_are_turned_down() {
+        const M: usize = 1 << 20;
+        let sections = [(7usize, 16 * M as u64, true), (8, 16 * M as u64, false)];
+        // The second view shows another part of the section.
+        let jumbled = views_of(&[(0x1000_0000, 2 * M, 7, 0), (0x1000_0000 + 2 * M, 2 * M, 7, 8 * M as u64)]);
+        assert_eq!(run_in(&jumbled, &sections, 0x1000_0000, 4 * M), None);
+        // The second view is another section.
+        let two = views_of(&[(0x1000_0000, 2 * M, 7, 0), (0x1000_0000 + 2 * M, 2 * M, 8, 2 * M as u64)]);
+        assert_eq!(run_in(&two, &sections, 0x1000_0000, 4 * M), None);
+        // A section made reserved cannot be opened as a heap.
+        let reserved = views_of(&[(0x1000_0000, 4 * M, 8, 0)]);
+        assert_eq!(run_in(&reserved, &sections, 0x1000_0000, 4 * M), None);
+        // The run would end past the section.
+        let late = views_of(&[(0x1000_0000, 4 * M, 7, 14 * M as u64)]);
+        assert_eq!(run_in(&late, &sections, 0x1000_0000, 4 * M), None);
+        // No view holds the first byte.
+        let after = views_of(&[(0x1000_0000 + M, 3 * M, 7, 0)]);
+        assert_eq!(run_in(&after, &sections, 0x1000_0000, 4 * M), None);
+        // A section the runtime let go is not in the list.
+        let gone = views_of(&[(0x1000_0000, 4 * M, 9, 0)]);
+        assert_eq!(run_in(&gone, &sections, 0x1000_0000, 4 * M), None);
+    }
 
     /// Views as the runtime tells them: a range inside one view, or over
     /// views that continue each other in one section, is one run; over

@@ -390,6 +390,10 @@ struct Section {
     /// A bit per page: committed, as far as [`Section::window`] and
     /// [`Section::commit_shown`] asked.
     committed: Box<[AtomicU64]>,
+    /// Made with `SEC_COMMIT` (under Wine, or with [`pool_commit`]): every
+    /// page is committed already, so nothing is committed page by page and
+    /// the whole section was counted when made.
+    whole: bool,
 }
 
 impl Section {
@@ -399,7 +403,7 @@ impl Section {
     fn mark_committed(&self, p: usize) {
         let bit = 1u64 << (p % 64);
         let was = self.committed[p / 64].fetch_or(bit, Ordering::AcqRel);
-        if was & bit == 0 && !on_wine() {
+        if was & bit == 0 && !self.whole {
             victory_gpu::title_pages_committed(PAGE as u64);
         }
     }
@@ -440,7 +444,7 @@ impl Section {
             if run == 0 {
                 continue; // another worker committed it meanwhile
             }
-            if !commit(base + page * PAGE, run * PAGE) {
+            if !self.commit(base + page * PAGE, run * PAGE) {
                 return None;
             }
             for p in page..page + run {
@@ -466,13 +470,19 @@ impl Section {
         if lean() && done() {
             return true;
         }
-        if !commit(base, len) {
+        if !self.commit(base, len) {
             return false;
         }
         for p in pages {
             self.mark_committed(p);
         }
         true
+    }
+
+    /// Commits `[base, base + len)`, a view of this section: nothing to do
+    /// for a section made committed.
+    fn commit(&self, base: usize, len: usize) -> bool {
+        self.whole || commit(base, len)
     }
 
     /// Bytes of this section's pages marked committed.
@@ -504,11 +514,13 @@ impl Drop for Section {
                 })
             };
         }
-        // For the `[HOST RAM]` report: what this section held goes (under
-        // Wine it was counted whole when made).
+        // For the `[HOST RAM]` report: what this section held goes (made
+        // committed, it was counted whole when made).
         let size = (self.pages * PAGE) as u64;
-        victory_gpu::title_pages_released(if on_wine() { size } else { self.committed_bytes() });
+        victory_gpu::title_pages_released(if self.whole { size } else { self.committed_bytes() });
         victory_gpu::title_pages_reserved(false, size);
+        // Nothing opens it as a heap any more (heaps opened already keep it).
+        victory_gpu::title_memory_section_gone(self.handle as usize);
         // SAFETY: our handle; views keep the section alive on their own.
         unsafe { CloseHandle(self.handle) };
     }
@@ -675,21 +687,34 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     // A pagefile-backed section of `size` bytes, its pages committed when
     // first mapped or written (`commit`): the title asks for 6.1
     // GiB at once, which a busy host often cannot commit (error 1450).
-    // SAFETY: plain section creation.
-    let handle = unsafe {
-        CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            std::ptr::null(),
-            // Under Wine a committed section is a sparse file, free until
-            // touched, and committing a reserved one page by page costs a
-            // wineserver request each that scans every range committed so
-            // far: commit it whole there.
-            PAGE_READWRITE | if on_wine() { SEC_COMMIT } else { SEC_RESERVE },
-            (size as u64 >> 32) as u32,
-            size as u32,
-            std::ptr::null(),
-        )
+    // Under Wine a committed section is a sparse file, free until touched,
+    // and committing a reserved one page by page costs a wineserver request
+    // each that scans every range committed so far: commit it whole there.
+    // With `VICTORY_POOL_COMMIT=1` it is made committed here too, so the GPU
+    // side can open it as a heap and read the title's pages in place
+    // (`victory_gpu::inplace`); if the host cannot commit that much, it is
+    // made reserved as before.
+    let make = |flags: u32| {
+        // SAFETY: plain section creation.
+        unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE | flags,
+                (size as u64 >> 32) as u32,
+                size as u32,
+                std::ptr::null(),
+            )
+        }
     };
+    let mut whole = on_wine() || pool_commit();
+    let mut handle = make(if whole { SEC_COMMIT } else { SEC_RESERVE });
+    if handle.is_null() && whole && !on_wine() {
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(n, %error, "a committed section for physical pages was refused (VICTORY_POOL_COMMIT): made reserved");
+        whole = false;
+        handle = make(SEC_RESERVE);
+    }
     if handle.is_null() {
         let error = std::io::Error::last_os_error();
         tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
@@ -704,11 +729,11 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     );
     // For the GPU side's in-place census: only a committed section can be
     // opened as a host heap.
-    victory_gpu::title_memory_section(handle as usize, size as u64, on_wine());
-    // For the `[HOST RAM]` report: sizes only. Under Wine the section is
-    // committed whole now; elsewhere pages count as they are committed.
+    victory_gpu::title_memory_section(handle as usize, size as u64, whole);
+    // For the `[HOST RAM]` report: sizes only. Made committed, the section
+    // counts whole now; otherwise pages count as they are committed.
     victory_gpu::title_pages_reserved(true, size as u64);
-    if on_wine() {
+    if whole {
         victory_gpu::title_pages_committed(size as u64);
     }
     let section = Arc::new(Section {
@@ -716,6 +741,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         pages: n,
         window: std::sync::OnceLock::new(),
         committed: (0..n.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
+        whole,
     });
     let mut table = page_table_mut();
     let first = table.next_page;
@@ -1024,6 +1050,20 @@ pub(crate) fn pages_written(runs: &PageRuns, len: usize) {
 /// Whether a mapping change asks the host only for what it needs: no split
 /// of a placeholder that is already the view's own, no commit of section
 /// pages that are already committed (`VICTORY_MAP_LEAN=0`: both every time).
+/// `VICTORY_POOL_COMMIT=1`: physical pages come from sections made
+/// committed (`SEC_COMMIT`), which the GPU side can open as heaps to read
+/// the title's pages in place. It takes the whole section's commit at once
+/// (page-file room). Off by default, and keep it off: on the A770 with
+/// 24 GB (2026-12-12) the GPU side opened the title's 3,977 MB section as one
+/// heap to place 66 windows, the whole section became resident (DXGI shared
+/// 3.9 -> 7.8 GB, 491 MB of RAM free, 4,100 pages read in a second) and the
+/// world ran no faster (7.7 fps). The picture was right.
+fn pool_commit() -> bool {
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("VICTORY_POOL_COMMIT").is_some_and(|v| v == "1"));
+    *ON
+}
+
 fn lean() -> bool {
     static ON: LazyLock<bool> =
         LazyLock::new(|| std::env::var_os("VICTORY_MAP_LEAN").is_none_or(|v| v != "0"));
